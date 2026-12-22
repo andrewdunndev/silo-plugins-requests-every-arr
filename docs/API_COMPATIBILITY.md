@@ -119,6 +119,10 @@ with `seasons` only when Silo names seasons.
   list is a 400 (`pickSeasons`); for a show in the library the ask has only the
   seasons not kept up to date (`notKept`); a waiting ask is widened
   (`joinWider`), an approved one that lacks a season is left and a new ask made.
+  A new ask can have fewer seasons than were sent, but never episodes. A waiting
+  ask for single episodes only does not take the seasons (`widen` reads its
+  empty season list as the whole show), so the answer is still for those
+  episodes and the plugin refuses it.
 - 201: new ask. 200: an open ask was reused, with `joined` (the account was
   added) or `already` (the account had asked). Body:
   `{"ask": View, "joined": bool, "already": bool}`.
@@ -173,7 +177,9 @@ plugin keeps the target queued and says who can pick one. HolyArrs applies `pick
 no options at all. When the copy already exists it is kept and `notice` says
 so. Accepts
 asks in `asked` **and `turned_down`** (`approve.go` `decideAsk`), so the plugin
-only approves asks it saw in `asked`. 409 `ErrNotOpen`: decided first by
+only approves asks it saw in `asked`, on a read made right before the call.
+The body has no way to say which version of the ask is meant (`decideAsk`
+reads it anew), so a change after that read is approved too. 409 `ErrNotOpen`: decided first by
 someone else. 503 `ErrNotAddedSlow`: the metadata server was slow; the ask is
 back to `asked` and should be approved again. The approval may turn the ask
 down instead when the title streams on the owner's services (`notice` in the

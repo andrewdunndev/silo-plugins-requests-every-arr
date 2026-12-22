@@ -123,6 +123,8 @@ season numbers beside it.
 - An open request that covers the seasons is joined; a waiting one that does
   not is widened. If someone else is on a waiting request that then has seasons
   Silo did not approve, the plugin leaves its approval to a HolyArrs admin.
+- A request for single episodes or for future seasons only is never taken for
+  a season or whole-show request.
 - *Ready* in HolyArrs' answer is about the requested seasons only.
 - The status is that of the HolyArrs request, which can have more or fewer
   seasons. Silo completes a season request only once its own library has every
@@ -147,6 +149,12 @@ A turned-down ask is never approved: HolyArrs' approve route would re-approve
 it and overrule the refusal. A 409 on approve means someone else decided
 first; the plugin re-reads the ask and reports that decision.
 
+People share requests in HolyArrs, so the plugin reads the ask again right
+before each approval, at request time and on a status check. It does not
+approve when that read fails, or when the ask was decided, is for another
+title or quality line, or by then has seasons Silo did not approve that
+someone else asked for (see limitations).
+
 If HolyArrs is set to skip titles on the owner's streaming services, approval
 can turn the request down; Silo then shows it failed with HolyArrs' reason.
 
@@ -164,7 +172,7 @@ instead of creating another. The plugin builds on that:
 | 409 *in the library, still being got*, no open ask | the matching ask if one exists; otherwise `queued` without an id (see limitations) |
 | other 409 (quality taken, already decided, part off …) | the open or available ask for exactly this title and quality, else `failed` with HolyArrs' reason. A 409 is not assumed to be a duplicate. |
 | 400 / 401 / 403 / 404 / 429 | `failed` with a short reason |
-| timeout, connection error, 5xx, unreadable 2xx | looks the ask up (`GET /api/v1/asks`); `failed` only if none is found — retrying is safe because HolyArrs joins. If only an ask for some of the seasons is found, the same ask is sent once more, for the same reason |
+| timeout, connection error, 5xx, unreadable 2xx | looks the ask up (`GET /api/v1/asks`); `failed` only if none is found — retrying is safe because HolyArrs joins. If only an ask for some of the seasons is found, the same ask is sent once more, for the same reason; if HolyArrs then answers that everything is ready, `completed` without an external id |
 
 Look-ups match kind, TMDB id (or the id the ask was made by), quality line and
 seasons (the ask must cover all of them, and for named seasons still be open),
@@ -205,6 +213,11 @@ turned-down ask, and read at most 2,000 asks.
 - **No download progress yet.** HolyArrs' ask steps carry no byte counts, and
   the plugin does not yet correlate `/api/v1/downloads` records with asks, so
   `reports_download_progress` is off and no percentage or ETA is reported.
+- **An approval can still cover a season added at the last moment.** HolyArrs
+  approves whatever a request holds when the approval arrives. A season someone
+  adds between the plugin's last read and its approval is approved too. Closing
+  that gap needs HolyArrs to check the approval against the seasons that were
+  read.
 - **Season numbers follow HolyArrs' show details source.** It is TMDB by
   default, as in Silo. Set to TheTVDB or TVmaze, a show those number
   differently gets that source's season of the same number.

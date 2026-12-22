@@ -78,6 +78,80 @@ func TestSeasonsOfSomeoneElseAreNotApproved(t *testing.T) {
 	}
 }
 
+// Asks are shared, so what Fulfill or a status check saw can be out of date by
+// the time it approves: the ask is read again, and that read decides.
+func TestAskIsReadAgainRightBeforeApproval(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(a *holyarrs.Ask)
+		status string // the external status reported, "" for the one seen first
+		note   string
+	}{
+		"widened by someone else": {func(a *holyarrs.Ask) {
+			a.Seasons, a.People = []int{2, 3}, append(a.People, holyarrs.Asker{ID: 9})
+		}, "", "seasons Silo did not approve"},
+		"widened to the whole show": {func(a *holyarrs.Ask) {
+			a.Seasons, a.People = nil, append(a.People, holyarrs.Asker{ID: 9})
+		}, "", "seasons Silo did not approve"},
+		"turned down": {func(a *holyarrs.Ask) { a.State = holyarrs.StateTurnedDown }, "turned_down", ""},
+		"approved":    {approveInPlace, "approved/searching", ""},
+		"approved as another line": {func(a *holyarrs.Ask) {
+			a.Quality = "own-x"
+			approveInPlace(a)
+		}, "approved/searching", ""},
+		"other title":        {func(a *holyarrs.Ask) { a.TMDBID, a.Ref = "1", "tmdb:1" }, "", "changed while"},
+		"other quality line": {func(a *holyarrs.Ask) { a.Quality = "own-x" }, "", "changed while"},
+		"read fails":         {nil, "", "could not be checked again"},
+	} {
+		// The ask changes just before its nth read: the first is Fulfill's
+		// check, or the second is a status check's.
+		seed := func(f *fake, nth int) {
+			reads := 0
+			f.onGet = func(w http.ResponseWriter, id int64) bool {
+				if reads++; reads != nth {
+					return false
+				}
+				if tc.change == nil {
+					reply(w, 503, nil)
+					return true
+				}
+				tc.change(f.find(id))
+				return false
+			}
+		}
+		check := func(t *testing.T, f *fake, status, external, msg string) {
+			t.Helper()
+			want := tc.status
+			if want == "" {
+				want = "asked"
+			}
+			if external != want || !strings.Contains(msg, tc.note) || (status == "failed") != (want == "turned_down") {
+				t.Errorf("status = %q %q %q", status, external, msg)
+			}
+			if _, approves, _ := f.counts(); approves != 0 {
+				t.Errorf("approves = %d, want 0", approves)
+			}
+		}
+		t.Run("fulfill "+name, func(t *testing.T) {
+			f := newFake(t)
+			seed(f, 1)
+			tg := one(t, fulfill(t, showSeasons(2), []*pluginv1.RequestedQuality{hd}, f.conn("c1", nil)))
+			check(t, f, tg.Status, tg.ExternalStatus, tg.Message)
+		})
+		t.Run("status check "+name, func(t *testing.T) {
+			f := newFake(t)
+			a := showAsk(7, holyarrs.StateAsked, 2)
+			a.Mine, a.People = true, []holyarrs.Asker{{ID: 3}}
+			f.addAsk(a)
+			seed(f, 2)
+			st := checkStatusFor(t, showSeasons(2), []*pluginv1.TargetRef{{Quality: "1080p", ConnectionId: "c1", ExternalId: "7~a0.0.h.standard"}}, f.conn("c1", nil))
+			if len(st) != 1 {
+				t.Fatalf("statuses = %+v", st)
+			}
+			check(t, f, st[0].Status, st[0].ExternalStatus, st[0].Message)
+		})
+	}
+}
+
 // Seasons only this account asked for came from Silo requests, so an ask
 // widened by the next request is approved whole.
 func TestSeasonsOfTwoSiloRequestsAreApproved(t *testing.T) {
@@ -162,6 +236,164 @@ func TestFulfillLostAnswerBesideAnOlderAsk(t *testing.T) {
 	tg := one(t, fulfill(t, showSeasons(1, 2), []*pluginv1.RequestedQuality{hd}, f.conn("c1", nil)))
 	if tg.Status != "queued" || strings.HasPrefix(tg.ExternalId, "5") || len(f.asks) != 2 {
 		t.Fatalf("target = %+v, asks = %d", tg, len(f.asks))
+	}
+}
+
+func TestSameAsk(t *testing.T) {
+	ask := showAsk(7, holyarrs.StateAsked, 2)
+	widened := showAsk(7, holyarrs.StateAsked, 2, 3)
+	if !sameAsk(&ask, &widened) {
+		t.Error("a widened ask is still the same ask")
+	}
+	for name, change := range map[string]func(a *holyarrs.Ask){
+		"id":      func(a *holyarrs.Ask) { a.ID = 8 },
+		"kind":    func(a *holyarrs.Ask) { a.Kind = "movie" },
+		"tmdb id": func(a *holyarrs.Ask) { a.TMDBID = "1" },
+		"ref":     func(a *holyarrs.Ask) { a.Ref = "tmdb:1" },
+		"4k":      func(a *holyarrs.Ask) { a.FourK = true },
+		"quality": func(a *holyarrs.Ask) { a.Quality = "own-x" },
+	} {
+		other := ask
+		change(&other)
+		if sameAsk(&ask, &other) {
+			t.Errorf("an ask with another %s was taken for the same", name)
+		}
+	}
+}
+
+// Someone deciding the ask first is reported with the choices that were not
+// used, whether the plugin sees it before its approval or as a 409 to it.
+func TestDecidedByAnotherBeforeOurApproval(t *testing.T) {
+	for name, tc := range map[string]struct {
+		decide func(a *holyarrs.Ask)
+		noted  bool
+	}{
+		"approved":    {approveInPlace, true},
+		"turned down": {func(a *holyarrs.Ask) { a.State = holyarrs.StateTurnedDown }, false},
+	} {
+		for _, late := range []bool{false, true} {
+			f := newFake(t)
+			if late {
+				f.onApprove = func(_ http.ResponseWriter, id int64) bool { tc.decide(f.find(id)); return false }
+			} else {
+				f.onGet = func(_ http.ResponseWriter, id int64) bool { tc.decide(f.find(id)); return false }
+			}
+			tg := one(t, fulfill(t, showSeasons(2), []*pluginv1.RequestedQuality{hd}, f.conn("c1", map[string]any{"show_pick_rules": "8"})))
+			if strings.Contains(tg.Message, "Pick rules 8 not applied") != tc.noted || tg.ExternalStatus == "asked" {
+				t.Errorf("%s, late %v: target = %+v", name, late, tg)
+			}
+		}
+	}
+}
+
+// When the second answer says every requested season is in, the older ask is
+// not what is left to track: the target is done, as on a first 409.
+func TestFulfillLostAnswerThenReady(t *testing.T) {
+	for name, lost := range map[string]func(w http.ResponseWriter){
+		"no answer": func(w http.ResponseWriter) { reply(w, 503, nil) },
+		"no ask id": func(w http.ResponseWriter) { reply(w, 201, map[string]any{}) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake(t)
+			old := showAsk(5, holyarrs.StateApproved, 1)
+			old.Mine = true
+			f.addAsk(old)
+			f.onCreate = func(w http.ResponseWriter, _ holyarrs.AskBody) bool {
+				if len(f.creates) == 1 {
+					lost(w)
+				} else {
+					reply(w, 409, map[string]any{"error": "x", "title_id": 9, "ready": true})
+				}
+				return true
+			}
+			tg := one(t, fulfill(t, showSeasons(1, 2), []*pluginv1.RequestedQuality{hd}, f.conn("c1", nil)))
+			if tg.Status != "completed" || tg.ExternalId != "" || tg.ExternalStatus != holyarrs.StateAvailable || len(f.creates) != 2 {
+				t.Fatalf("target = %+v, creates = %d", tg, len(f.creates))
+			}
+		})
+	}
+}
+
+// An ask for single episodes or for future seasons only gives neither a
+// season nor the whole show: it is not taken from HolyArrs' answer, nor as
+// the ask behind a lost one.
+func TestFulfillRefusesEpisodeAndFutureOnlyAsks(t *testing.T) {
+	episode := showAsk(5, holyarrs.StateAsked)
+	episode.Episodes = []holyarrs.AskEpisodes{{Season: 2}}
+	mixed := showAsk(5, holyarrs.StateAsked, 1)
+	mixed.Episodes = []holyarrs.AskEpisodes{{Season: 2}}
+	future := showAsk(5, holyarrs.StateAsked)
+	future.FutureOnly = true
+	for name, tc := range map[string]struct {
+		ask       holyarrs.Ask
+		requested []int32
+	}{
+		"episode for a season":              {episode, []int32{2}},
+		"episode for the whole show":        {episode, nil},
+		"season and episode for two":        {mixed, []int32{1, 2}},
+		"season and episode for whole show": {mixed, nil},
+		"future only for a season":          {future, []int32{2}},
+		"future only for the whole show":    {future, nil},
+	} {
+		tc.ask.Mine = true
+		t.Run("answer "+name, func(t *testing.T) {
+			f := newFake(t)
+			f.onCreate = func(w http.ResponseWriter, _ holyarrs.AskBody) bool {
+				reply(w, 201, map[string]any{"ask": tc.ask})
+				return true
+			}
+			tg := one(t, fulfill(t, showSeasons(tc.requested...), []*pluginv1.RequestedQuality{hd}, f.conn("c1", nil)))
+			if _, approves, _ := f.counts(); tg.Status != "failed" || tg.ExternalId != "" || approves != 0 || !strings.Contains(tg.Message, "does not cover the requested seasons") {
+				t.Fatalf("target = %+v, approves = %d", tg, approves)
+			}
+		})
+		t.Run("lost "+name, func(t *testing.T) {
+			f := newFake(t)
+			f.addAsk(tc.ask)
+			f.onCreate = func(w http.ResponseWriter, _ holyarrs.AskBody) bool {
+				reply(w, 503, nil)
+				return true
+			}
+			tg := one(t, fulfill(t, showSeasons(tc.requested...), []*pluginv1.RequestedQuality{hd}, f.conn("c1", nil)))
+			if creates, approves, _ := f.counts(); tg.Status != "failed" || tg.ExternalId != "" || creates != 1 || approves != 0 {
+				t.Fatalf("target = %+v, creates = %d, approves = %d", tg, creates, approves)
+			}
+		})
+	}
+}
+
+// The second answer after a lost one is checked like the first.
+func TestFulfillLostAnswerThenAnEpisodeAsk(t *testing.T) {
+	f := newFake(t)
+	old := showAsk(5, holyarrs.StateApproved, 1)
+	old.Mine = true
+	f.addAsk(old)
+	f.onCreate = func(w http.ResponseWriter, _ holyarrs.AskBody) bool {
+		if len(f.creates) == 1 {
+			reply(w, 503, nil)
+			return true
+		}
+		a := showAsk(6, holyarrs.StateAsked)
+		a.Episodes = []holyarrs.AskEpisodes{{Season: 2}}
+		reply(w, 200, map[string]any{"ask": a, "joined": true})
+		return true
+	}
+	tg := one(t, fulfill(t, showSeasons(1, 2), []*pluginv1.RequestedQuality{hd}, f.conn("c1", nil)))
+	if _, approves, _ := f.counts(); tg.Status != "failed" || tg.ExternalId != "" || approves != 0 {
+		t.Fatalf("target = %+v, approves = %d", tg, approves)
+	}
+}
+
+// A decision read from another ask says nothing about this one.
+func TestDecisionOnAnotherAskIsIgnored(t *testing.T) {
+	f := newFake(t)
+	f.onGet = func(w http.ResponseWriter, _ int64) bool {
+		reply(w, 200, showAsk(8, holyarrs.StateTurnedDown, 2))
+		return true
+	}
+	tg := one(t, fulfill(t, showSeasons(2), []*pluginv1.RequestedQuality{hd}, f.conn("c1", nil)))
+	if _, approves, _ := f.counts(); tg.Status != "queued" || !strings.Contains(tg.Message, "changed while") || approves != 0 {
+		t.Fatalf("target = %+v, approves = %d", tg, approves)
 	}
 }
 

@@ -127,6 +127,14 @@ func (a Ask) Beyond(seasons []int) bool {
 		slices.ContainsFunc(a.Episodes, func(e AskEpisodes) bool { return !slices.Contains(seasons, e.Season) })
 }
 
+// Narrows reports whether the ask is for some whole seasons out of seasons
+// (empty: the whole show) and nothing else, which is what HolyArrs makes of a
+// request when it keeps the rest up to date already. An ask for single
+// episodes or for future seasons only never is.
+func (a Ask) Narrows(seasons []int) bool {
+	return len(a.Seasons) > 0 && len(a.Episodes) == 0 && !a.FutureOnly && !a.Beyond(seasons)
+}
+
 // AskResult is the envelope of POST /asks and POST /asks/{id}/approve.
 type AskResult struct {
 	Ask Ask `json:"ask"`

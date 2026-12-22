@@ -204,6 +204,17 @@ func fulfillOne(ctx context.Context, conn Connection, q *pluginv1.RequestedQuali
 		target.Message = msg
 		return target
 	}
+	// Nothing to get, so HolyArrs made no ask: report it done without an id
+	// rather than invent one.
+	ready := func(body holyarrs.ErrorBody) *pluginv1.FulfillmentTarget {
+		target.Status = holyarrs.SiloCompleted
+		target.ExternalStatus = holyarrs.StateAvailable
+		target.Message = "already in HolyArrs' library"
+		if body.Server != "" {
+			target.Message = "already available on a media server HolyArrs knows"
+		}
+		return target
+	}
 	if errs := conn.FieldErrors(); len(errs) > 0 {
 		return fail(joinFieldErrors(errs))
 	}
@@ -227,6 +238,9 @@ func fulfillOne(ctx context.Context, conn Connection, q *pluginv1.RequestedQuali
 	var notes []string
 	switch {
 	case err == nil && res.Ask.ID > 0:
+		if !gives(&res.Ask, m.Seasons) {
+			return fail(fmt.Sprintf("HolyArrs answered with request %d, which does not cover the requested seasons; once that request is decided in HolyArrs, this one can be retried", res.Ask.ID))
+		}
 		if !askFits(res, m) {
 			return fail(fmt.Sprintf("HolyArrs answered with request %d, which is not for this title in the %q quality", res.Ask.ID, line))
 		}
@@ -237,7 +251,10 @@ func fulfillOne(ctx context.Context, conn Connection, q *pluginv1.RequestedQuali
 	case err == nil:
 		// 2xx without an ask id: find what HolyArrs made rather than
 		// queue a target that cannot be tracked.
-		found, ferr := recoverAsk(ctx, client, want, m)
+		found, have, ferr := recoverAsk(ctx, client, want, m)
+		if have.Ready {
+			return ready(have)
+		}
 		if ferr != nil {
 			return fail("HolyArrs accepted the request but returned no request id, and no matching request could be found")
 		}
@@ -247,15 +264,7 @@ func fulfillOne(ctx context.Context, conn Connection, q *pluginv1.RequestedQuali
 		switch {
 		case isStatus && code == http.StatusConflict && body.InLibrary:
 			if body.Ready {
-				// Nothing to get, so HolyArrs made no ask: report it done
-				// without an id rather than invent one.
-				target.Status = holyarrs.SiloCompleted
-				target.ExternalStatus = holyarrs.StateAvailable
-				target.Message = "already in HolyArrs' library"
-				if body.Server != "" {
-					target.Message = "already available on a media server HolyArrs knows"
-				}
-				return target
+				return ready(body)
 			}
 			found, ferr := client.FindExistingAsk(ctx, m)
 			if ferr != nil {
@@ -279,7 +288,10 @@ func fulfillOne(ctx context.Context, conn Connection, q *pluginv1.RequestedQuali
 			ask = found
 			notes = append(notes, "reused existing HolyArrs request")
 		case holyarrs.IsAmbiguous(err):
-			found, ferr := recoverAsk(ctx, client, want, m)
+			found, have, ferr := recoverAsk(ctx, client, want, m)
+			if have.Ready {
+				return ready(have)
+			}
 			if ferr != nil {
 				return fail(holyarrs.Describe(err) + "; retrying is safe: HolyArrs joins an existing request instead of making another")
 			}
@@ -300,11 +312,9 @@ func fulfillOne(ctx context.Context, conn Connection, q *pluginv1.RequestedQuali
 	body := conn.ApproveFor(ask, q.GetIs4K())
 	var pending *pendingApproval
 	if conn.AutoApprove {
-		if ask.State == holyarrs.StateAsked && othersWait(ask, m.Seasons) {
-			notes = append(notes, "not approved: someone else is on this HolyArrs request, which also asks for seasons Silo did not approve; approve it in HolyArrs")
-		} else if ask.State == holyarrs.StateAsked {
+		if ask.State == holyarrs.StateAsked {
 			var note string
-			ask, note = approve(ctx, client, ask, body)
+			ask, note = approve(ctx, client, ask, body, m.Seasons)
 			if note != "" {
 				notes = append(notes, note)
 			}
@@ -343,39 +353,45 @@ func fulfillOne(ctx context.Context, conn Connection, q *pluginv1.RequestedQuali
 // fewer than were requested, but so can an older one. When this account has
 // only such an ask open, the same body is sent once more: HolyArrs joins or
 // widens the ask or makes the missing one, and answers that everything is in
-// the library when the ask at hand is all there was left to get.
-func recoverAsk(ctx context.Context, client *holyarrs.Client, want holyarrs.AskBody, m holyarrs.Match) (*holyarrs.Ask, error) {
+// the library when the ask at hand is all there was left to get. When that
+// answer says everything is ready, no ask is left to track: it is returned
+// instead of one.
+func recoverAsk(ctx context.Context, client *holyarrs.Client, want holyarrs.AskBody, m holyarrs.Match) (ask *holyarrs.Ask, have holyarrs.ErrorBody, err error) {
 	asks, err := client.ListAsks(ctx, m.Kind)
 	if err != nil {
-		return nil, err
+		return nil, have, err
 	}
 	if ask, err := holyarrs.FindAsk(asks, m); err == nil {
-		return ask, nil
+		return ask, have, nil
 	}
 	var part *holyarrs.Ask
 	for i := range asks {
 		a := &asks[i]
 		open := a.State == holyarrs.StateAsked || a.State == holyarrs.StateApproved
-		if a.Mine && open && a.Quality == m.Quality && m.Identifies(*a) && !a.Beyond(m.Seasons) && (part == nil || a.ID > part.ID) {
+		if a.Mine && open && a.Quality == m.Quality && m.Identifies(*a) && a.Narrows(m.Seasons) && (part == nil || a.ID > part.ID) {
 			part = a
 		}
 	}
 	if part == nil {
-		return nil, holyarrs.ErrNotFound
+		return nil, have, holyarrs.ErrNotFound
 	}
 	cctx, cancel := withBudget(ctx, maxWrite, 2.0/3)
 	defer cancel()
 	res, err := client.CreateAsk(cctx, want)
 	if err != nil {
-		if _, body, _ := holyarrs.ParseError(err); body.InLibrary {
-			return part, nil
+		_, body, _ := holyarrs.ParseError(err)
+		switch {
+		case body.InLibrary && body.Ready:
+			return nil, body, nil
+		case body.InLibrary:
+			return part, have, nil
 		}
-		return nil, err
+		return nil, have, err
 	}
 	if res.Ask.ID <= 0 || !askFits(res, m) {
-		return nil, holyarrs.ErrNotFound
+		return nil, have, holyarrs.ErrNotFound
 	}
-	return &res.Ask, nil
+	return &res.Ask, have, nil
 }
 
 // askFits validates the ask HolyArrs returned for a create: the same kind and
@@ -383,7 +399,8 @@ func recoverAsk(ctx context.Context, client *holyarrs.Client, want holyarrs.AskB
 // one open ask, so a joined ask may carry another main-copy line; a 4K target
 // must always get a 4K ask and an HD target never one. An ask for seasons may
 // name more than were requested (it was joined or widened) or fewer (HolyArrs
-// leaves out those it already keeps up to date), but not different ones.
+// leaves out those it already keeps up to date), but not different ones, and
+// not only single episodes or future seasons.
 func askFits(res *holyarrs.AskResult, m holyarrs.Match) bool {
 	a := res.Ask
 	if a.Kind != m.Kind {
@@ -397,10 +414,13 @@ func askFits(res *holyarrs.AskResult, m holyarrs.Match) bool {
 	if a.FourK != (m.Quality == holyarrs.QualityFourK) {
 		return false
 	}
-	if !a.Covers(m.Seasons) && a.Beyond(m.Seasons) {
-		return false
-	}
-	return a.Quality == m.Quality || res.Joined || res.Already
+	return gives(&a, m.Seasons) && (a.Quality == m.Quality || res.Joined || res.Already)
+}
+
+// gives reports whether an ask is for the requested seasons, or for those of
+// them that HolyArrs did not keep up to date yet.
+func gives(ask *holyarrs.Ask, seasons []int) bool {
+	return ask.Covers(seasons) || ask.Narrows(seasons)
 }
 
 // othersWait reports whether a waiting ask asks for more than the requested
@@ -417,9 +437,37 @@ func othersWait(ask *holyarrs.Ask, seasons []int) bool {
 // Only asks seen waiting are approved: HolyArrs' approve route also
 // re-approves turned-down asks, which would overrule a refusal.
 //
+// Asks are shared, so the ask is read again right before the approval, which
+// is not sent when that read fails or shows an ask that is decided, is no
+// longer the one the caller checked, or has seasons of someone else beyond
+// the requested ones. HolyArrs approves whatever the ask holds when the call
+// arrives, so a change between this read and the approval still gets through;
+// only a check inside HolyArrs' approve route could rule that out.
+//
 // body carries the Pick rules and Library folder to approve with (zero
 // fields: HolyArrs' request settings).
-func approve(ctx context.Context, client *holyarrs.Client, ask *holyarrs.Ask, body holyarrs.ApproveBody) (*holyarrs.Ask, string) {
+func approve(ctx context.Context, client *holyarrs.Client, ask *holyarrs.Ask, body holyarrs.ApproveBody, seasons []int) (*holyarrs.Ask, string) {
+	decided := func(a *holyarrs.Ask) (*holyarrs.Ask, string) {
+		if !body.Empty() && a.State != holyarrs.StateTurnedDown {
+			return a, choicesNotApplied(body)
+		}
+		return a, ""
+	}
+	cctx, ccancel := withBudget(ctx, maxRead, 0.25)
+	now, err := client.GetAsk(cctx, ask.ID)
+	ccancel()
+	switch {
+	case err != nil:
+		return ask, "not approved yet: the HolyArrs request could not be checked again (" + holyarrs.Describe(err) + ")" + retryPromise
+	case now.ID == ask.ID && now.State != holyarrs.StateAsked:
+		// Before the comparison: whoever decides an ask may also move it to
+		// another quality line.
+		return decided(now)
+	case !sameAsk(now, ask):
+		return ask, "not approved: the HolyArrs request changed while it was being approved; approve it in HolyArrs"
+	case othersWait(now, seasons):
+		return now, "not approved: someone else is on this HolyArrs request, which also asks for seasons Silo did not approve; approve it in HolyArrs"
+	}
 	actx, cancel := withBudget(ctx, maxWrite, 2.0/3)
 	res, err := client.ApproveAsk(actx, ask.ID, body)
 	cancel()
@@ -436,10 +484,7 @@ func approve(ctx context.Context, client *holyarrs.Client, ask *holyarrs.Ask, bo
 	rcancel()
 	if gerr == nil && fresh.ID == ask.ID {
 		if fresh.State != holyarrs.StateAsked {
-			if !body.Empty() && fresh.State != holyarrs.StateTurnedDown {
-				return fresh, choicesNotApplied(body)
-			}
-			return fresh, ""
+			return decided(fresh)
 		}
 		ask = fresh
 	}
@@ -454,6 +499,12 @@ func approve(ctx context.Context, client *holyarrs.Client, ask *holyarrs.Ask, bo
 		why = holyarrs.Describe(err)
 	}
 	return ask, "created in HolyArrs but not approved yet (" + why + ")" + retryPromise
+}
+
+// sameAsk reports whether two reads are of one ask for the same title, copy
+// and quality line.
+func sameAsk(a, b *holyarrs.Ask) bool {
+	return a.ID == b.ID && a.Kind == b.Kind && a.TMDBID == b.TMDBID && a.Ref == b.Ref && a.FourK == b.FourK && a.Quality == b.Quality
 }
 
 // retryPromise ends an approval failure note when a status check retries it.
@@ -570,7 +621,7 @@ func (s *Server) CheckStatus(ctx context.Context, req *pluginv1.CheckStatusReque
 		if budget(ctx, time.Hour, 1) < 15*time.Second {
 			break
 		}
-		ask, note := approve(ctx, p.cs.client, p.ask, p.owed.Body)
+		ask, note := approve(ctx, p.cs.client, p.ask, p.owed.Body, t.match.Seasons)
 		ref := &pluginv1.TargetRef{Quality: statuses[p.slot].GetQuality(), ConnectionId: statuses[p.slot].GetConnectionId()}
 		var notes []string
 		if note != "" {

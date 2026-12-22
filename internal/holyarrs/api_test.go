@@ -324,3 +324,24 @@ func TestLiveHolyArrs(t *testing.T) {
 		t.Fatalf("ListAsks: %s", Describe(err))
 	}
 }
+
+func TestAskNarrows(t *testing.T) {
+	for name, tc := range map[string]struct {
+		ask     Ask
+		seasons []int
+		want    bool
+	}{
+		"some of the seasons":       {Ask{Seasons: []int{2}}, []int{1, 2}, true},
+		"some of the whole show":    {Ask{Seasons: []int{2}}, nil, true},
+		"another season too":        {Ask{Seasons: []int{2, 3}}, []int{1, 2}, false},
+		"the whole show":            {Ask{}, nil, false},
+		"single episodes":           {Ask{Episodes: []AskEpisodes{{Season: 2}}}, []int{2}, false},
+		"a season and an episode":   {Ask{Seasons: []int{1}, Episodes: []AskEpisodes{{Season: 2}}}, []int{1, 2}, false},
+		"future seasons only":       {Ask{FutureOnly: true}, nil, false},
+		"future only with a season": {Ask{FutureOnly: true, Seasons: []int{2}}, nil, false},
+	} {
+		if got := tc.ask.Narrows(tc.seasons); got != tc.want {
+			t.Errorf("%s: Narrows = %v", name, got)
+		}
+	}
+}
