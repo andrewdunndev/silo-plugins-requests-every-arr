@@ -17,6 +17,8 @@ import (
 	"time"
 
 	pluginv1 "github.com/Silo-Server/silo-plugin-sdk/pkg/pluginproto/silo/plugin/v1"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/grtn91/silo-plugins-requests-every-arr/internal/holyarrs"
 )
@@ -99,6 +101,11 @@ func withBudget(ctx context.Context, most time.Duration, share float64) (context
 // Fulfill asks HolyArrs for the title once per (connection, quality) and
 // returns one target each. Targets run concurrently and are contained: one
 // failing quality or connection never affects the others.
+//
+// When every target failed for a reason that may pass (HolyArrs down or rate
+// limiting), it returns an error instead: Silo keeps the request approved and
+// submits it again with backoff. Silo cannot retry one target of several, so
+// one that succeeded or was refused for good keeps the whole answer.
 func (s *Server) Fulfill(ctx context.Context, req *pluginv1.FulfillRequest) (*pluginv1.FulfillResponse, error) {
 	t, err := titleOf(req.GetRequest())
 	if err != nil {
@@ -126,6 +133,7 @@ func (s *Server) Fulfill(ctx context.Context, req *pluginv1.FulfillRequest) (*pl
 	// skip the review the admin chose: check it once per connection, fresh,
 	// before any ask is made. The check is shared by the HD and 4K targets.
 	refused := map[string]string{}
+	outage := map[string]bool{} // refused only because the check could not be made
 	{
 		var mu sync.Mutex
 		var pre sync.WaitGroup
@@ -136,45 +144,51 @@ func (s *Server) Fulfill(ctx context.Context, req *pluginv1.FulfillRequest) (*pl
 			}
 			seen[j.conn.ID] = true
 			pre.Go(func() {
-				msg := reviewProblem(ctx, j.conn)
+				msg, transient := reviewProblem(ctx, j.conn)
 				mu.Lock()
-				refused[j.conn.ID] = msg
+				refused[j.conn.ID], outage[j.conn.ID] = msg, transient
 				mu.Unlock()
 			})
 		}
 		pre.Wait()
 	}
 	targets := make([]*pluginv1.FulfillmentTarget, len(jobs))
+	transient := make([]bool, len(jobs))
 	var wg sync.WaitGroup
 	for i, j := range jobs {
 		if msg := refused[j.conn.ID]; msg != "" {
 			targets[i] = &pluginv1.FulfillmentTarget{Quality: j.q.GetId(), ConnectionId: j.conn.ID, Status: holyarrs.SiloFailed, Message: msg}
+			transient[i] = outage[j.conn.ID]
 			continue
 		}
 		wg.Go(func() {
-			targets[i] = fulfillOne(ctx, j.conn, j.q, t)
+			targets[i], transient[i] = fulfillOne(ctx, j.conn, j.q, t)
 		})
 	}
 	wg.Wait()
+	if !slices.Contains(transient, false) {
+		return nil, status.Error(codes.Unavailable, targets[0].Message)
+	}
 	return &pluginv1.FulfillResponse{Targets: targets}, nil
 }
 
 // reviewProblem says why a connection set to approval in HolyArrs cannot
-// keep that promise, or "" when it can. It fails closed: an account that
+// keep that promise, or "" when it can, and whether the reason may pass by
+// itself (see holyarrs.IsTransient). It fails closed: an account that
 // cannot be read is refused too. The owner is refused because HolyArrs'
 // owner auto-approval is a setting this key may not read. A permission
 // change between this check and the ask is left to HolyArrs.
-func reviewProblem(ctx context.Context, conn Connection) string {
+func reviewProblem(ctx context.Context, conn Connection) (string, bool) {
 	if err := checkBaseURL(conn.BaseURL); err != nil {
-		return err.Error()
+		return err.Error(), false
 	}
 	mctx, cancel := withBudget(ctx, maxRead, 0.25)
 	me, err := holyarrs.New(conn.BaseURL, conn.APIKey).GetMe(mctx)
 	cancel()
 	if err != nil {
-		return "approval is set to HolyArrs, but the HolyArrs account could not be checked: " + holyarrs.Describe(err)
+		return "approval is set to HolyArrs, but the HolyArrs account could not be checked: " + holyarrs.Describe(err), holyarrs.IsTransient(err)
 	}
-	return reviewAccountProblem(me)
+	return reviewAccountProblem(me), false
 }
 
 // reviewAccountProblem checks an account for approval in HolyArrs. It fails
@@ -192,13 +206,14 @@ func reviewAccountProblem(me *holyarrs.Me) string {
 	return ""
 }
 
-// fulfillOne submits one (connection, quality) target.
-func fulfillOne(ctx context.Context, conn Connection, q *pluginv1.RequestedQuality, t title) *pluginv1.FulfillmentTarget {
+// fulfillOne submits one (connection, quality) target. It also reports whether
+// the target failed for a reason that may pass by itself.
+func fulfillOne(ctx context.Context, conn Connection, q *pluginv1.RequestedQuality, t title) (*pluginv1.FulfillmentTarget, bool) {
 	target := &pluginv1.FulfillmentTarget{Quality: q.GetId(), ConnectionId: conn.ID}
-	fail := func(msg string) *pluginv1.FulfillmentTarget {
+	fail := func(msg string, causes ...error) (*pluginv1.FulfillmentTarget, bool) {
 		target.Status = holyarrs.SiloFailed
 		target.Message = msg
-		return target
+		return target, slices.ContainsFunc(causes, holyarrs.IsTransient)
 	}
 	if errs := conn.FieldErrors(); len(errs) > 0 {
 		return fail(joinFieldErrors(errs))
@@ -234,7 +249,7 @@ func fulfillOne(ctx context.Context, conn Connection, q *pluginv1.RequestedQuali
 		// queue a target that cannot be tracked.
 		found, ferr := client.FindExistingAsk(ctx, m)
 		if ferr != nil {
-			return fail("HolyArrs accepted the request but returned no request id, and no matching request could be found")
+			return fail("HolyArrs accepted the request but returned no request id, and no matching request could be found", ferr)
 		}
 		ask = found
 	default:
@@ -250,7 +265,7 @@ func fulfillOne(ctx context.Context, conn Connection, q *pluginv1.RequestedQuali
 				if body.Server != "" {
 					target.Message = "already available on a media server HolyArrs knows"
 				}
-				return target
+				return target, false
 			}
 			found, ferr := client.FindExistingAsk(ctx, m)
 			if ferr != nil {
@@ -261,7 +276,7 @@ func fulfillOne(ctx context.Context, conn Connection, q *pluginv1.RequestedQuali
 				target.Status = holyarrs.SiloQueued
 				target.ExternalStatus = "in_library"
 				target.Message = "HolyArrs already has this title in its library and is getting it; no HolyArrs request tracks it, so Silo completes it when the media reaches Silo's library"
-				return target
+				return target, false
 			}
 			ask = found
 		case isStatus && code == http.StatusConflict:
@@ -274,14 +289,18 @@ func fulfillOne(ctx context.Context, conn Connection, q *pluginv1.RequestedQuali
 			ask = found
 			notes = append(notes, "reused existing HolyArrs request")
 		case holyarrs.IsAmbiguous(err):
-			found, ferr := client.FindExistingAsk(ctx, m)
+			// Bounded, so a HolyArrs that hangs is answered before the host
+			// gives up on the call and on its other targets.
+			lctx, lcancel := withBudget(ctx, maxRead, 0.5)
+			found, ferr := client.FindExistingAsk(lctx, m)
+			lcancel()
 			if ferr != nil {
-				return fail(holyarrs.Describe(err) + "; retrying is safe: HolyArrs joins an existing request instead of making another")
+				return fail(holyarrs.Describe(err)+"; retrying is safe: HolyArrs joins an existing request instead of making another", err, ferr)
 			}
 			ask = found
 			notes = append(notes, "recovered after an unclear answer from HolyArrs")
 		default:
-			return fail(holyarrs.Describe(err))
+			return fail(holyarrs.Describe(err), err)
 		}
 	}
 
@@ -326,7 +345,7 @@ func fulfillOne(ctx context.Context, conn Connection, q *pluginv1.RequestedQuali
 	target.ExternalStatus = mapped.External
 	target.Message = safeerr.Scrub(joinMessages(append(notes, mapped.Message)...), conn.APIKey)
 	target.Wording = wording(mapped)
-	return target
+	return target, false
 }
 
 // askFits validates the ask HolyArrs returned for a create: the same kind and

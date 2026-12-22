@@ -245,6 +245,33 @@ func TestDescribeNeverEchoesProxyPages(t *testing.T) {
 	}
 }
 
+func TestIsTransient(t *testing.T) {
+	for name, tc := range map[string]struct {
+		handler http.HandlerFunc
+		want    bool
+	}{
+		"503": {func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(503) }, true},
+		"429": {func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(429) }, true},
+		"401": {func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(401) }, false},
+		"409": {func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(409) }, false},
+		"not JSON": {func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte("<html>sign in</html>"))
+		}, false},
+		"redirect elsewhere": {func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Location", "http://other.invalid/")
+			w.WriteHeader(302)
+		}, false},
+	} {
+		_, err := serve(t, tc.handler).GetAsk(context.Background(), 1)
+		if err == nil || IsTransient(err) != tc.want {
+			t.Errorf("%s: IsTransient(%v) = %v, want %v", name, err, !tc.want, tc.want)
+		}
+	}
+	if IsTransient(nil) || IsTransient(ErrNotFound) || IsTransient(ErrNotAuthenticated) {
+		t.Error("no error and the plugin's own answers are not transient")
+	}
+}
+
 func TestDescribeBoundsLongMessages(t *testing.T) {
 	c := serve(t, func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": strings.Repeat("x", 5000) + "\nsecond line"})

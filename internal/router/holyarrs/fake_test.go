@@ -46,6 +46,7 @@ type fake struct {
 	onCreate  func(w http.ResponseWriter, body holyarrs.AskBody) bool
 	onApprove func(w http.ResponseWriter, id int64) bool
 	onGet     func(w http.ResponseWriter, id int64) bool
+	onList    func(w http.ResponseWriter) bool
 }
 
 func newFake(t *testing.T) *fake {
@@ -125,6 +126,9 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 		reply(w, 200, f.limit)
 	case r.Method == "GET" && path == "/api/v1/asks":
 		f.lists++
+		if f.onList != nil && f.onList(w) {
+			return
+		}
 		var out []holyarrs.Ask
 		for _, a := range f.asks {
 			if a.Kind == r.URL.Query().Get("kind") {

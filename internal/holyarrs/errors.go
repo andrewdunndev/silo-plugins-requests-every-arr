@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/grtn91/silo-plugins-requests-every-arr/internal/safehttp"
 	"net/http"
+	"net/url"
 	"strings"
 	"unicode/utf8"
 
@@ -33,6 +34,9 @@ type ErrorBody struct {
 	// StorageGroup is set on the conflict HolyArrs answers when the storage
 	// group a new title falls to leaves the folder to a person.
 	StorageGroup string `json:"storage_group"`
+	// PerWeek is set on the 429 HolyArrs answers when the account has used
+	// up its weekly ask limit.
+	PerWeek int `json:"per_week"`
 	// InLibrary is set when the body carried a title_id or a server, which
 	// only the in-library conflict sends.
 	InLibrary bool `json:"-"`
@@ -75,6 +79,20 @@ func IsAmbiguous(err error) bool {
 	return true
 }
 
+// IsTransient reports whether err may go away by itself: HolyArrs could not be
+// reached or did not answer in time, failed with a 5xx, or answered 429 (a rate
+// limit or the account's weekly ask limit).
+func IsTransient(err error) bool {
+	if code, _, ok := ParseError(err); ok {
+		return code >= http.StatusInternalServerError || code == http.StatusTooManyRequests
+	}
+	if errors.Is(err, safehttp.ErrCrossOriginRedirect) {
+		return false
+	}
+	_, transport := errors.AsType[*url.Error](err)
+	return transport || errors.Is(err, context.DeadlineExceeded)
+}
+
 // maxMessageRunes bounds messages taken from upstream error bodies.
 const maxMessageRunes = 300
 
@@ -88,7 +106,7 @@ func Describe(err error) string {
 	// HolyArrs' own error text is never passed on: an error that echoes the
 	// request, or a proxy page, could carry a credential. The status code
 	// and a locally written explanation say what went wrong.
-	if code, _, ok := ParseError(err); ok {
+	if code, body, ok := ParseError(err); ok {
 		switch {
 		case code == http.StatusConflict:
 			return "HolyArrs refused it as a conflict: already decided, already asked, or the quality is taken (HTTP 409)"
@@ -100,6 +118,8 @@ func Describe(err error) string {
 			return "the HolyArrs account behind the API key may not do this (HTTP 403)"
 		case code == http.StatusNotFound:
 			return "HolyArrs answered 404 Not Found; check the base URL (HTTP 404)"
+		case code == http.StatusTooManyRequests && body.PerWeek > 0:
+			return "the HolyArrs account behind the API key has used up its weekly request limit; try again later or raise the limit in HolyArrs (HTTP 429)"
 		case code == http.StatusTooManyRequests:
 			return "HolyArrs is rate limiting requests; try again later (HTTP 429)"
 		case code >= http.StatusInternalServerError:

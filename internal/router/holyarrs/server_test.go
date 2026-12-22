@@ -3,12 +3,16 @@ package holyarrsrouter
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	pluginv1 "github.com/Silo-Server/silo-plugin-sdk/pkg/pluginproto/silo/plugin/v1"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/grtn91/silo-plugins-requests-every-arr/internal/holyarrs"
 )
@@ -22,6 +26,17 @@ func fulfill(t *testing.T, d *pluginv1.RequestDescriptor, qs []*pluginv1.Request
 		t.Fatalf("Fulfill returned a gRPC error: %v", err)
 	}
 	return resp
+}
+
+// fulfillLater submits a request that must come back as an error, which is
+// what makes Silo keep it and submit it again, and returns its message.
+func fulfillLater(t *testing.T, d *pluginv1.RequestDescriptor, qs []*pluginv1.RequestedQuality, conns ...*pluginv1.RouterConnection) string {
+	t.Helper()
+	resp, err := New().Fulfill(context.Background(), &pluginv1.FulfillRequest{Request: d, Qualities: qs, Connections: conns})
+	if status.Code(err) != codes.Unavailable {
+		t.Fatalf("Fulfill = %+v, %v; want an Unavailable error so Silo retries", resp, err)
+	}
+	return status.Convert(err).Message()
 }
 
 func one(t *testing.T, resp *pluginv1.FulfillResponse) *pluginv1.FulfillmentTarget {
@@ -379,15 +394,146 @@ func TestFulfillAmbiguousTimeoutReconciles(t *testing.T) {
 	}
 }
 
-func TestFulfillAmbiguousWithoutAnAskFails(t *testing.T) {
+func TestFulfillAmbiguousWithoutAnAskIsRetried(t *testing.T) {
 	f := newFake(t)
 	f.onCreate = func(w http.ResponseWriter, body holyarrs.AskBody) bool {
 		reply(w, 500, map[string]string{"error": "something went wrong; see the log"})
 		return true
 	}
-	tg := one(t, fulfill(t, movie, []*pluginv1.RequestedQuality{hd}, f.conn("c1", nil)))
-	if tg.Status != "failed" || tg.ExternalId != "" || !strings.Contains(tg.Message, "retrying is safe") {
-		t.Fatalf("target = %+v", tg)
+	msg := fulfillLater(t, movie, []*pluginv1.RequestedQuality{hd}, f.conn("c1", nil))
+	if !strings.Contains(msg, "HTTP 500") || !strings.Contains(msg, "retrying is safe") || strings.Contains(msg, "see the log") {
+		t.Fatalf("message = %q", msg)
+	}
+}
+
+// The ask may be there, but HolyArrs went down before it could be looked up. A
+// refusal stays a refusal even then.
+func TestFulfillOutageDuringTheLookUp(t *testing.T) {
+	for name, c := range map[string]struct {
+		code  int
+		body  string
+		later bool
+	}{
+		"2xx without an ask id": {201, `{}`, true},
+		"2xx that is not JSON":  {200, `<html>`, true},
+		"conflict":              {409, `{"error": "already decided"}`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake(t)
+			f.onCreate = func(w http.ResponseWriter, _ holyarrs.AskBody) bool {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(c.code)
+				_, _ = w.Write([]byte(c.body))
+				return true
+			}
+			f.onList = func(w http.ResponseWriter) bool {
+				reply(w, 502, nil)
+				return true
+			}
+			if c.later {
+				fulfillLater(t, movie, []*pluginv1.RequestedQuality{hd}, f.conn("c1", nil))
+				return
+			}
+			tg := one(t, fulfill(t, movie, []*pluginv1.RequestedQuality{hd}, f.conn("c1", nil)))
+			if tg.Status != "failed" || !strings.Contains(tg.Message, "HTTP 409") {
+				t.Fatalf("target = %+v", tg)
+			}
+		})
+	}
+}
+
+func TestFulfillUnreachableIsRetried(t *testing.T) {
+	// With approval in HolyArrs the account check is the first call to fail.
+	for _, mode := range []string{"silo", "holyarrs"} {
+		c := newFake(t).conn("c1", map[string]any{"approval_mode": mode, "supports_4k": true})
+		c.BaseUrl = deadURL(t)
+		msg := fulfillLater(t, movie, []*pluginv1.RequestedQuality{hd, uhd}, c)
+		if !strings.Contains(msg, "could not reach HolyArrs") || strings.Contains(msg, c.BaseUrl) || strings.Contains(msg, testKey) {
+			t.Fatalf("%s: message = %q", mode, msg)
+		}
+	}
+}
+
+func TestFulfillTooManyRequestsIsRetried(t *testing.T) {
+	for want, body := range map[string]map[string]any{
+		"rate limiting":        {"error": "slow down"},
+		"weekly request limit": {"error": "you have asked for 10 movies", "retry_at": "2026-12-24T10:00:00Z", "per_week": 10, "kind": "movies"},
+	} {
+		f := newFake(t)
+		f.onCreate = func(w http.ResponseWriter, _ holyarrs.AskBody) bool {
+			reply(w, 429, body)
+			return true
+		}
+		msg := fulfillLater(t, movie, []*pluginv1.RequestedQuality{hd}, f.conn("c1", nil))
+		if !strings.Contains(msg, want) || strings.Contains(msg, body["error"].(string)) {
+			t.Fatalf("message = %q, want %q", msg, want)
+		}
+	}
+}
+
+func TestFulfillRetryJoinsTheAskOfALostAnswer(t *testing.T) {
+	for _, d := range []*pluginv1.RequestDescriptor{movie, show} {
+		f := newFake(t)
+		// HolyArrs makes the ask, then goes down before answering.
+		f.onCreate = func(w http.ResponseWriter, body holyarrs.AskBody) bool {
+			f.create(httptest.NewRecorder(), body)
+			reply(w, 502, nil)
+			return true
+		}
+		f.onList = func(w http.ResponseWriter) bool {
+			reply(w, 502, nil)
+			return true
+		}
+		fulfillLater(t, d, []*pluginv1.RequestedQuality{hd}, f.conn("c1", nil))
+
+		f.onCreate, f.onList = nil, nil
+		tg := one(t, fulfill(t, d, []*pluginv1.RequestedQuality{hd}, f.conn("c1", nil)))
+		if tg.ExternalId != "101" || tg.Status != "queued" || len(f.asks) != 1 {
+			t.Fatalf("target = %+v with %d asks, want the first ask joined", tg, len(f.asks))
+		}
+	}
+}
+
+// Silo cannot retry one target of several, so a permanent refusal (or a
+// success, see TestFulfillMultipleConnectionsAndPartialFailure) beside an
+// outage keeps the answer.
+func TestFulfillRetriesOnlyWhenEveryTargetMayPass(t *testing.T) {
+	f := newFake(t)
+	hdCode := 503
+	f.onCreate = func(w http.ResponseWriter, body holyarrs.AskBody) bool {
+		code := 503
+		if body.Quality != holyarrs.QualityFourK {
+			code = hdCode
+		}
+		reply(w, code, nil)
+		return true
+	}
+	both := []*pluginv1.RequestedQuality{hd, uhd}
+	fulfillLater(t, movie, both, f.conn("c1", map[string]any{"supports_4k": true}))
+
+	hdCode = 400
+	resp := fulfill(t, movie, both, f.conn("c1", map[string]any{"supports_4k": true}))
+	if len(resp.Targets) != 2 || !strings.Contains(resp.Targets[0].Message, "HTTP 400") || !strings.Contains(resp.Targets[1].Message, "HTTP 503") {
+		t.Fatalf("resp = %+v", resp)
+	}
+}
+
+func TestFulfillHangAnswersBeforeTheDeadline(t *testing.T) {
+	hang := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		<-r.Context().Done()
+	}))
+	defer hang.Close()
+	c := newFake(t).conn("c1", nil)
+	c.BaseUrl = hang.URL
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_, err := New().Fulfill(ctx, &pluginv1.FulfillRequest{Request: movie, Qualities: []*pluginv1.RequestedQuality{hd}, Connections: []*pluginv1.RouterConnection{c}})
+	if ctx.Err() != nil {
+		t.Fatal("Fulfill used up the host's deadline, so its answer is lost")
+	}
+	if status.Code(err) != codes.Unavailable || !strings.Contains(err.Error(), "did not answer in time") {
+		t.Fatalf("err = %v", err)
 	}
 }
 
