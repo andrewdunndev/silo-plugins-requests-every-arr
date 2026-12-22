@@ -142,7 +142,7 @@ with `seasons` only when Silo names seasons.
 ### `GET /api/v1/asks/{id}` — `View` (`requests/views.go`)
 
 Fields read: `id`, `kind`, `tmdb_id`, `ref`, `seasons`,
-`episodes`, `future_only`, `people` (`id`), `four_k`, `quality`, `state`
+`episodes`, `future_only`, `four_k`, `quality`, `state`
 (`asked|approved|turned_down|available`), `title_id`, `step` (`kind`:
 `searching|downloading|importing|waiting_on_admin|waiting|not_out|not_kept`,
 `text` for approvers only), `problem`, `adding`, `mine`. HolyArrs shows an

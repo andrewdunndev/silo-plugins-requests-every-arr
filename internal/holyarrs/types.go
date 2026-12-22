@@ -93,7 +93,8 @@ type Ask struct {
 	Episodes []AskEpisodes `json:"episodes"`
 	// FutureOnly: only what airs from when it was asked for.
 	FutureOnly bool `json:"future_only"`
-	// People are everyone who asked.
+	// People are everyone who asked and did not withdraw. What those who did
+	// asked for stays on the ask, so approval never depends on this.
 	People []Asker `json:"people"`
 }
 
@@ -117,10 +118,11 @@ func (a Ask) Covers(seasons []int) bool {
 }
 
 // Beyond reports whether the ask asks for anything outside seasons (empty:
-// the whole show, which nothing is outside of).
+// the whole show, which in HolyArrs leaves out the specials, season 0).
 func (a Ask) Beyond(seasons []int) bool {
 	if len(seasons) == 0 {
-		return false
+		return slices.Contains(a.Seasons, 0) ||
+			slices.ContainsFunc(a.Episodes, func(e AskEpisodes) bool { return e.Season == 0 })
 	}
 	return a.Covers(nil) || a.FutureOnly ||
 		slices.ContainsFunc(a.Seasons, func(n int) bool { return !slices.Contains(seasons, n) }) ||
@@ -130,9 +132,10 @@ func (a Ask) Beyond(seasons []int) bool {
 // Narrows reports whether the ask is for some whole seasons out of seasons
 // (empty: the whole show) and nothing else, which is what HolyArrs makes of a
 // request when it keeps the rest up to date already. An ask for single
-// episodes or for future seasons only never is.
+// episodes or for future seasons only never is. One that has specials beside
+// seasons of the whole show counts too: it is wider only by those.
 func (a Ask) Narrows(seasons []int) bool {
-	return len(a.Seasons) > 0 && len(a.Episodes) == 0 && !a.FutureOnly && !a.Beyond(seasons)
+	return len(a.Seasons) > 0 && len(a.Episodes) == 0 && !a.FutureOnly && (len(seasons) == 0 || !a.Beyond(seasons))
 }
 
 // AskResult is the envelope of POST /asks and POST /asks/{id}/approve.

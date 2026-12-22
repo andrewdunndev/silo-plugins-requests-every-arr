@@ -57,22 +57,28 @@ func TestFulfillTakesAnAskForFewerSeasons(t *testing.T) {
 }
 
 // Silo approved only its own seasons: a waiting ask that also has someone
-// else's is not approved, now or by a status check.
+// else's is not approved, now or by a status check, nor once that person took
+// their request back, which leaves their seasons on the ask.
 func TestSeasonsOfSomeoneElseAreNotApproved(t *testing.T) {
 	for name, theirs := range map[string][]int{"widened": {1}, "whole show": nil} {
 		t.Run(name, func(t *testing.T) {
 			f := newFake(t)
 			f.addAsk(showAsk(7, holyarrs.StateAsked, theirs...))
 			tg := one(t, fulfill(t, showSeasons(2), []*pluginv1.RequestedQuality{hd}, f.conn("c1", nil)))
-			if tg.Status != "queued" || tg.ExternalStatus != "asked" || !strings.Contains(tg.Message, "seasons Silo did not approve") {
+			if tg.Status != "queued" || tg.ExternalStatus != "asked" || !strings.Contains(tg.Message, "more than Silo's request") {
 				t.Fatalf("target = %+v", tg)
 			}
-			st := checkStatusFor(t, showSeasons(2), []*pluginv1.TargetRef{{Quality: "1080p", ConnectionId: "c1", ExternalId: tg.ExternalId}}, f.conn("c1", nil))
-			if len(st) != 1 || st[0].Status != "queued" || st[0].ExternalStatus != "asked" {
-				t.Fatalf("statuses = %+v", st)
-			}
-			if _, approves, _ := f.counts(); approves != 0 {
-				t.Fatalf("approves = %d, want 0", approves)
+			for poll := range 4 {
+				if poll == 1 {
+					f.withdraw(7, 9)
+				}
+				st := checkStatusFor(t, showSeasons(2), []*pluginv1.TargetRef{{Quality: "1080p", ConnectionId: "c1", ExternalId: tg.ExternalId}}, f.conn("c1", nil))
+				if len(st) != 1 || st[0].Status != "queued" || st[0].ExternalStatus != "asked" || !strings.Contains(st[0].Message, "more than Silo's request") {
+					t.Fatalf("poll %d: statuses = %+v", poll, st)
+				}
+				if _, approves, _ := f.counts(); approves != 0 {
+					t.Fatalf("poll %d: approves = %d, want 0", poll, approves)
+				}
 			}
 		})
 	}
@@ -88,10 +94,10 @@ func TestAskIsReadAgainRightBeforeApproval(t *testing.T) {
 	}{
 		"widened by someone else": {func(a *holyarrs.Ask) {
 			a.Seasons, a.People = []int{2, 3}, append(a.People, holyarrs.Asker{ID: 9})
-		}, "", "seasons Silo did not approve"},
+		}, "", "more than Silo's request"},
 		"widened to the whole show": {func(a *holyarrs.Ask) {
 			a.Seasons, a.People = nil, append(a.People, holyarrs.Asker{ID: 9})
-		}, "", "seasons Silo did not approve"},
+		}, "", "more than Silo's request"},
 		"turned down": {func(a *holyarrs.Ask) { a.State = holyarrs.StateTurnedDown }, "turned_down", ""},
 		"approved":    {approveInPlace, "approved/searching", ""},
 		"approved as another line": {func(a *holyarrs.Ask) {
@@ -152,9 +158,9 @@ func TestAskIsReadAgainRightBeforeApproval(t *testing.T) {
 	}
 }
 
-// Seasons only this account asked for came from Silo requests, so an ask
-// widened by the next request is approved whole.
-func TestSeasonsOfTwoSiloRequestsAreApproved(t *testing.T) {
+// One Silo request says nothing about another, so an ask widened by the next
+// request is left to HolyArrs, by a status check for either.
+func TestSeasonsOfTwoSiloRequestsAreNotApproved(t *testing.T) {
 	f := newFake(t)
 	f.onApprove = func(w http.ResponseWriter, _ int64) bool {
 		reply(w, 503, map[string]string{"error": "slow"})
@@ -163,8 +169,71 @@ func TestSeasonsOfTwoSiloRequestsAreApproved(t *testing.T) {
 	first := one(t, fulfill(t, showSeasons(1), []*pluginv1.RequestedQuality{hd}, f.conn("c1", nil)))
 	f.onApprove = nil
 	second := one(t, fulfill(t, showSeasons(2), []*pluginv1.RequestedQuality{hd}, f.conn("c1", nil)))
-	if first.ExternalStatus != "asked" || second.ExternalStatus != "approved/searching" || len(f.asks) != 1 || !slices.Equal(f.asks[0].Seasons, []int{1, 2}) {
+	if first.ExternalStatus != "asked" || second.ExternalStatus != "asked" || len(f.asks) != 1 || !slices.Equal(f.asks[0].Seasons, []int{1, 2}) {
 		t.Fatalf("first=%+v second=%+v asks=%+v", first, second, f.asks)
+	}
+	for season, tg := range map[int32]*pluginv1.FulfillmentTarget{1: first, 2: second} {
+		st := checkStatusFor(t, showSeasons(season), []*pluginv1.TargetRef{{Quality: "1080p", ConnectionId: "c1", ExternalId: tg.ExternalId}}, f.conn("c1", nil))
+		if len(st) != 1 || st[0].ExternalStatus != "asked" || !strings.Contains(st[0].Message, "more than Silo's request") {
+			t.Errorf("season %d: statuses = %+v", season, st)
+		}
+	}
+	if _, approves, _ := f.counts(); approves != 1 {
+		t.Fatalf("approves = %d, want only the first request's failed one", approves)
+	}
+}
+
+// Only what an ask holds decides whether it is approved, not who is on it: an
+// ask only this account is on is approved, at request time and by a status
+// check, when it asks for nothing beyond the request.
+func TestApprovalFollowsWhatTheAskHolds(t *testing.T) {
+	episode := showAsk(7, holyarrs.StateAsked, 2)
+	episode.Episodes = []holyarrs.AskEpisodes{{Season: 3}}
+	future := showAsk(7, holyarrs.StateAsked, 2)
+	future.FutureOnly = true
+	for name, tc := range map[string]struct {
+		ask       holyarrs.Ask
+		requested []int32
+		approved  bool
+	}{
+		"same season":                {showAsk(7, holyarrs.StateAsked, 2), []int32{2}, true},
+		"fewer seasons":              {showAsk(7, holyarrs.StateAsked, 2), []int32{2, 3}, true},
+		"season of the whole show":   {showAsk(7, holyarrs.StateAsked, 2), nil, true},
+		"whole show":                 {showAsk(7, holyarrs.StateAsked), nil, true},
+		"specials with whole show":   {showAsk(7, holyarrs.StateAsked, 0, 2), nil, false},
+		"another season":             {showAsk(7, holyarrs.StateAsked, 2, 3), []int32{2}, false},
+		"whole show for a season":    {showAsk(7, holyarrs.StateAsked), []int32{2}, false},
+		"episode of another season":  {episode, []int32{2}, false},
+		"future seasons beside ours": {future, []int32{2}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake(t)
+			tc.ask.Mine, tc.ask.People = true, []holyarrs.Asker{{ID: 3}}
+			f.addAsk(tc.ask)
+			f.onCreate = func(w http.ResponseWriter, _ holyarrs.AskBody) bool {
+				reply(w, 200, map[string]any{"ask": tc.ask, "already": true})
+				return true
+			}
+			// The first approval fails, so the status check has one to send.
+			f.onApprove = func(w http.ResponseWriter, _ int64) bool {
+				if len(f.approves) > 1 {
+					return false
+				}
+				reply(w, 503, nil)
+				return true
+			}
+			tg := one(t, fulfill(t, showSeasons(tc.requested...), []*pluginv1.RequestedQuality{hd}, f.conn("c1", nil)))
+			_, atRequest, _ := f.counts()
+			st := checkStatusFor(t, showSeasons(tc.requested...), []*pluginv1.TargetRef{{Quality: "1080p", ConnectionId: "c1", ExternalId: tg.ExternalId}}, f.conn("c1", nil))
+			_, approves, _ := f.counts()
+			want, external := 0, "asked"
+			if tc.approved {
+				want, external = 1, "approved/searching"
+			}
+			if tg.ExternalStatus != "asked" || atRequest != want || approves != 2*want || len(st) != 1 || st[0].ExternalStatus != external {
+				t.Fatalf("target = %+v, statuses = %+v, approves = %d then %d", tg, st, atRequest, approves)
+			}
+		})
 	}
 }
 

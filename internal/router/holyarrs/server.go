@@ -423,14 +423,12 @@ func gives(ask *holyarrs.Ask, seasons []int) bool {
 	return ask.Covers(seasons) || ask.Narrows(seasons)
 }
 
-// othersWait reports whether a waiting ask asks for more than the requested
-// seasons on someone else's behalf. Silo approved only its own seasons, and
-// approving fewer than the ask has would drop the rest of that person's
-// request, so such an ask is left to HolyArrs. Seasons only this account asked
-// for came from other Silo requests, which Silo approved too.
-func othersWait(ask *holyarrs.Ask, seasons []int) bool {
-	return ask.Beyond(seasons) && !(ask.Mine && len(ask.People) == 1)
-}
+// asksForMore is the note on a waiting ask that asks for anything beyond the
+// requested seasons. Silo approved only those, and approving fewer than the ask
+// has would drop the rest, so such an ask is left to HolyArrs. Who is on it
+// does not matter: what someone asked for stays on an ask they withdrew from,
+// so even one only this account is on can hold seasons Silo never approved.
+const asksForMore = "not approved: this HolyArrs request asks for more than Silo's request does, and the plugin cannot tell whether Silo approved the rest; approve it in HolyArrs"
 
 // approve approves a waiting ask: Silo already approved the request. It
 // returns the ask as it now stands and a note when approval did not happen.
@@ -439,8 +437,8 @@ func othersWait(ask *holyarrs.Ask, seasons []int) bool {
 //
 // Asks are shared, so the ask is read again right before the approval, which
 // is not sent when that read fails or shows an ask that is decided, is no
-// longer the one the caller checked, or has seasons of someone else beyond
-// the requested ones. HolyArrs approves whatever the ask holds when the call
+// longer the one the caller checked, or asks for more than the requested
+// seasons. HolyArrs approves whatever the ask holds when the call
 // arrives, so a change between this read and the approval still gets through;
 // only a check inside HolyArrs' approve route could rule that out.
 //
@@ -465,8 +463,8 @@ func approve(ctx context.Context, client *holyarrs.Client, ask *holyarrs.Ask, bo
 		return decided(now)
 	case !sameAsk(now, ask):
 		return ask, "not approved: the HolyArrs request changed while it was being approved; approve it in HolyArrs"
-	case othersWait(now, seasons):
-		return now, "not approved: someone else is on this HolyArrs request, which also asks for seasons Silo did not approve; approve it in HolyArrs"
+	case now.Beyond(seasons):
+		return now, asksForMore
 	}
 	actx, cancel := withBudget(ctx, maxWrite, 2.0/3)
 	res, err := client.ApproveAsk(actx, ask.ID, body)
@@ -610,8 +608,13 @@ func (s *Server) CheckStatus(ctx context.Context, req *pluginv1.CheckStatusReque
 		if tref.Pending != nil && (titleErr != nil || !stillFor(ask, t, tref.Pending.FourK, tref.Pending.Line)) {
 			continue
 		}
-		statuses = append(statuses, statusOf(ref, ask, nil, cs.conn.APIKey))
-		if tref.Pending != nil && ask.State == holyarrs.StateAsked && !othersWait(ask, t.match.Seasons) {
+		owed := tref.Pending != nil && ask.State == holyarrs.StateAsked
+		var notes []string
+		if owed && ask.Beyond(t.match.Seasons) {
+			owed, notes = false, []string{asksForMore}
+		}
+		statuses = append(statuses, statusOf(ref, ask, notes, cs.conn.APIKey))
+		if owed {
 			waiting = append(waiting, pending{cs, ask, tref.Pending, len(statuses) - 1, ref.GetExternalId()})
 		}
 	}

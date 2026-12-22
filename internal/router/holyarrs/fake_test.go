@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -246,6 +247,15 @@ func (f *fake) addAsk(a holyarrs.Ask) *holyarrs.Ask {
 	cp := a
 	f.asks = append(f.asks, &cp)
 	return &cp
+}
+
+// withdraw takes a person off an ask others are on too. As in HolyArrs, what
+// they asked for stays on it.
+func (f *fake) withdraw(id, person int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	a := f.find(id)
+	a.People = slices.DeleteFunc(a.People, func(p holyarrs.Asker) bool { return p.ID == person })
 }
 
 func (f *fake) setPerms(perms ...string) {

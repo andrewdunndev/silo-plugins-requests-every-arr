@@ -121,8 +121,8 @@ season numbers beside it.
   alone. It asks only for the ones it does not keep up to date yet, so the
   request can name fewer seasons than Silo asked for.
 - An open request that covers the seasons is joined; a waiting one that does
-  not is widened. If someone else is on a waiting request that then has seasons
-  Silo did not approve, the plugin leaves its approval to a HolyArrs admin.
+  not is widened. If a waiting request then asks for more than Silo's request
+  does, the plugin leaves its approval to a HolyArrs admin (see limitations).
 - A request for single episodes or for future seasons only is never taken for
   a season or whole-show request.
 - *Ready* in HolyArrs' answer is about the requested seasons only.
@@ -152,8 +152,8 @@ first; the plugin re-reads the ask and reports that decision.
 People share requests in HolyArrs, so the plugin reads the ask again right
 before each approval, at request time and on a status check. It does not
 approve when that read fails, or when the ask was decided, is for another
-title or quality line, or by then has seasons Silo did not approve that
-someone else asked for (see limitations).
+title or quality line, or asks for more than Silo's request does (see
+limitations).
 
 If HolyArrs is set to skip titles on the owner's streaming services, approval
 can turn the request down; Silo then shows it failed with HolyArrs' reason.
@@ -218,6 +218,13 @@ turned-down ask, and read at most 2,000 asks.
   adds between the plugin's last read and its approval is approved too. Closing
   that gap needs HolyArrs to check the approval against the seasons that were
   read.
+- **A waiting request that asks for more than Silo's request does needs a
+  HolyArrs admin.** The plugin sees one Silo request at a time, and HolyArrs
+  keeps the seasons of someone who withdrew, so nothing shows that Silo approved
+  the rest. This also holds for two Silo requests for different seasons that
+  share one request because the first approval failed: approve it in HolyArrs.
+  The target stays queued and says so on every status check. Specials count as
+  more, also for a whole-show request: HolyArrs leaves them out of a whole show.
 - **Season numbers follow HolyArrs' show details source.** It is TMDB by
   default, as in Silo. Set to TheTVDB or TVmaze, a show those number
   differently gets that source's season of the same number.
@@ -239,7 +246,8 @@ turned-down ask, and read at most 2,000 asks.
   presence check completes it once the media reaches Silo's library.
 - **A HolyArrs request that another HolyArrs user made is joined.** When
   `auto_approve` is on and that request is still waiting, the plugin approves
-  it, because Silo approved the same title and quality.
+  it, because Silo approved the same title and quality, unless it asks for more
+  than Silo's request does.
 - **Owner keys.** With `auto_approve` off, the HolyArrs owner's requests are
   still approved by HolyArrs when its *owner auto-approve* setting is on. Use a
   dedicated account. **Test** flags other accounts holding `auto_approve`
