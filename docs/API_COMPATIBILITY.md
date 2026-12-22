@@ -80,7 +80,7 @@ All paths are under the configured base URL. Every call sends `X-Api-Key` and
 
 | Call | Scope | Permission | Source | Used for |
 | --- | --- | --- | --- | --- |
-| `GET /api/v1/auth/me` | read | signed in | `accounts/signin.go` `me` | TestConnection; confirming a 404 means deletion |
+| `GET /api/v1/auth/me` | read | signed in | `accounts/signin.go` `me` | TestConnection; Fulfill, before it asks for anything; confirming a 404 means deletion |
 | `GET /api/v1/asks/limit` | read | `ask` | `requests/routes_asks.go` `askLimit` | quality options and validation |
 | `POST /api/v1/asks` | write | `ask` | `routes_asks.go` `makeAsk`, `ask.go`, `ask_shows.go` | Fulfill |
 | `GET /api/v1/asks?kind=&limit=&offset=` | read | signed in | `routes_asks.go` `listAsks` | reconciling ambiguous outcomes |

@@ -6,8 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"github.com/grtn91/silo-plugins-requests-every-arr/internal/safehttp"
+	"io"
+	"net"
 	"net/http"
-	"net/url"
 	"strings"
 	"unicode/utf8"
 
@@ -79,9 +80,21 @@ func IsAmbiguous(err error) bool {
 	return true
 }
 
-// IsTransient reports whether err may go away by itself: HolyArrs could not be
-// reached or did not answer in time, failed with a 5xx, or answered 429 (a rate
-// limit or the account's weekly ask limit).
+// IsSafeToResend reports whether err proves that HolyArrs did not act on a
+// write: the connection was never made, or the answer was 429. A 5xx, a
+// timeout and a broken answer prove nothing: the write may have gone through.
+func IsSafeToResend(err error) bool {
+	if code, _, ok := ParseError(err); ok {
+		return code == http.StatusTooManyRequests
+	}
+	op, ok := errors.AsType[*net.OpError](err)
+	return ok && op.Op == "dial" // a failed DNS lookup included
+}
+
+// IsTransient reports whether the cause of err may go away by itself: HolyArrs
+// could not be reached, did not answer in time or broke off its answer, failed
+// with a 5xx, or answered 429 (a rate limit or the account's weekly ask limit).
+// That is enough to repeat a read; for a write see IsSafeToResend.
 func IsTransient(err error) bool {
 	if code, _, ok := ParseError(err); ok {
 		return code >= http.StatusInternalServerError || code == http.StatusTooManyRequests
@@ -89,8 +102,10 @@ func IsTransient(err error) bool {
 	if errors.Is(err, safehttp.ErrCrossOriginRedirect) {
 		return false
 	}
-	_, transport := errors.AsType[*url.Error](err)
-	return transport || errors.Is(err, context.DeadlineExceeded)
+	// A body cut short is a decode error to the SDK, but wraps ErrUnexpectedEOF
+	// or the network error; invalid JSON wraps neither.
+	_, transport := errors.AsType[net.Error](err)
+	return transport || errors.Is(err, io.ErrUnexpectedEOF)
 }
 
 // maxMessageRunes bounds messages taken from upstream error bodies.
@@ -139,6 +154,8 @@ func Describe(err error) string {
 	}
 	msg := err.Error()
 	switch {
+	case strings.Contains(msg, "decode response") && IsTransient(err):
+		return "the connection to HolyArrs broke before its answer was complete"
 	case strings.Contains(msg, "decode response"):
 		return "HolyArrs sent a response that is not the expected JSON; check the base URL"
 	case strings.Contains(msg, "response too large"):
