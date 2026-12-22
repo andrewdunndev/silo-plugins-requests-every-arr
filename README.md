@@ -88,8 +88,8 @@ and must not be HolyArrs' owner (HolyArrs may approve the owner's requests on
 its own, and the key cannot read that setting). Test checks this, and every
 request checks it again before anything is asked, so a permission granted
 later fails the request instead of skipping HolyArrs' queue. An account that
-cannot be read fails the request too. A request turned down in HolyArrs fails
-the Silo target.
+cannot be read fails the request too, unless HolyArrs is down: then Silo tries
+again by itself. A request turned down in HolyArrs fails the Silo target.
 
 **HolyArrs, in Silo:** the plugin approves the HolyArrs request with the
 chosen Pick rules and Library folder. With HolyArrs storage groups on and the

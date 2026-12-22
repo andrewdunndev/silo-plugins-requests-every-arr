@@ -138,12 +138,31 @@ instead of creating another. The plugin builds on that:
 | HolyArrs answer | Plugin result |
 | --- | --- |
 | 201 / 200 with an ask | that ask, after checking it is for the same title and copy (4K vs HD) |
-| 2xx without an ask id | looks the ask up; fails if none is found (never a target without a usable id) |
+| 2xx without an ask id | looks the ask up; if none is found, `failed` until an admin checks HolyArrs (see below; never a target without a usable id) |
 | 409 *already in the library, ready* | `completed`, no external id (HolyArrs made no ask) |
 | 409 *in the library, still being got*, no open ask | the matching ask if one exists; otherwise `queued` without an id (see limitations) |
 | other 409 (quality taken, already decided, part off …) | the open or available ask for exactly this title and quality, else `failed` with HolyArrs' reason. A 409 is not assumed to be a duplicate. |
-| 400 / 401 / 403 / 404 / 429 | `failed` with a short reason |
-| timeout, connection error, 5xx, unreadable 2xx | looks the ask up (`GET /api/v1/asks`); `failed` only if none is found — retrying is safe because HolyArrs joins |
+| 400 / 401 / 403 / 404 | `failed` with a short reason |
+| 429 (weekly request limit or a rate limit), or no connection could be made | retried by Silo (see below) |
+| timeout, broken connection, 5xx, unreadable 2xx | looks the ask up (`GET /api/v1/asks`); if none is found, `failed` until an admin checks HolyArrs (see below) |
+
+**Silo retries by itself only when HolyArrs surely made no ask.** The plugin
+reads the account (`GET /api/v1/auth/me`) once per connection before it asks
+for anything. If HolyArrs is down, too slow, answers 5xx or answers 429 there,
+or if the ask itself cannot connect or is answered 429, `Fulfill` returns a
+gRPC `Unavailable` error instead of failed targets. Silo then keeps the request
+approved and submits it again with backoff (10 attempts over about six hours)
+before it marks the request failed with the last reason.
+
+**An ask that HolyArrs may have made is never submitted again by itself.** When
+the answer to the ask is lost and the look-up does not find it, the target is
+`failed` and says to check HolyArrs before pressing Retry. HolyArrs joins open
+asks only: if an admin turned the ask down in the meantime, submitting it again
+would make a new one, and with approval in Silo approve it.
+
+Silo cannot retry one target of several, so when one call carries several
+targets and any of them succeeded, was refused for good or may have been made,
+the others are `failed` and an admin retries them.
 
 Look-ups match kind, TMDB id (or the id the ask was made by) and quality line,
 prefer open asks to available ones and newer to older, never reuse a

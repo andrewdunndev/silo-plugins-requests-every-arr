@@ -80,7 +80,7 @@ All paths are under the configured base URL. Every call sends `X-Api-Key` and
 
 | Call | Scope | Permission | Source | Used for |
 | --- | --- | --- | --- | --- |
-| `GET /api/v1/auth/me` | read | signed in | `accounts/signin.go` `me` | TestConnection; confirming a 404 means deletion |
+| `GET /api/v1/auth/me` | read | signed in | `accounts/signin.go` `me` | TestConnection; Fulfill, before it asks for anything; confirming a 404 means deletion |
 | `GET /api/v1/asks/limit` | read | `ask` | `requests/routes_asks.go` `askLimit` | quality options and validation |
 | `POST /api/v1/asks` | write | `ask` | `routes_asks.go` `makeAsk`, `ask.go`, `ask_shows.go` | Fulfill |
 | `GET /api/v1/asks?kind=&limit=&offset=` | read | signed in | `routes_asks.go` `listAsks` | reconciling ambiguous outcomes |
@@ -125,7 +125,10 @@ Body sent: `{"id": "tmdb:693134", "kind": "movie"|"show", "quality": "<line>", "
   there; `server` names a media server that holds it. No ask is created.
 - 409 without `title_id`: already decided, asked again, quality taken, part
   switched off, album errors (`askError`).
-- 429 with `Retry-After`: weekly limit; an account with `approve` has none.
+- 429 with `Retry-After` and `{"error", "retry_at", "per_week", "kind"}`:
+  weekly limit (`LimitError`); an account with `approve` has none. The plugin
+  tells it from a proxy's 429 by `per_week`, and returns `Unavailable` for both
+  so Silo submits again.
 - An account with `auto_approve` (and `auto_approve_four_k` for 4K) has its
   ask approved inside the call (`ask.go` `autoApproves`), with default options.
 
@@ -209,6 +212,9 @@ below).
   `failed` are final for the host (`silo-server/internal/requests/service.go`
   `applyTargetStatuses`); a failed target can be retried by an admin, which
   calls Fulfill again.
+- A gRPC error from Fulfill (`submitApprovedRequest`, `maxSubmitAttempts`,
+  `submitBackoff`) keeps the request approved and submits it again, 10 attempts
+  with backoff over about six hours. No target of that call is recorded.
 - Qualities: the host sends `1080p` and `2160p` with `is4k`.
 - External ids: `tmdb` (number), `tvdb` (number), `imdb` (`tt…`).
 - A target may carry no external id; CheckStatus then cannot report on it,
