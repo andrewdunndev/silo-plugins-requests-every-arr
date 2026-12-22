@@ -33,7 +33,7 @@ func New() *Server { return &Server{} }
 type title struct {
 	kind  string         // holyarrs.KindMovie | holyarrs.KindShow
 	id    string         // the id sent to HolyArrs, e.g. tmdb:693134
-	match holyarrs.Match // how to recognise its asks (Quality unset)
+	match holyarrs.Match // how to recognise its asks, and the seasons wanted (Quality unset)
 }
 
 var (
@@ -72,7 +72,11 @@ func titleOf(d *pluginv1.RequestDescriptor) (title, error) {
 		if len(refs) == 0 {
 			return title{}, errors.New("request has no TMDB, TVDB or IMDb id for HolyArrs to find the series by")
 		}
-		return title{kind: holyarrs.KindShow, id: refs[0], match: holyarrs.Match{Kind: holyarrs.KindShow, TMDBID: tmdb, Refs: refs}}, nil
+		var seasons []int
+		for _, n := range d.GetSeasons() {
+			seasons = append(seasons, int(n))
+		}
+		return title{kind: holyarrs.KindShow, id: refs[0], match: holyarrs.Match{Kind: holyarrs.KindShow, TMDBID: tmdb, Refs: refs, Seasons: seasons}}, nil
 	}
 	return title{}, fmt.Errorf("HolyArrs requests support movies and series, not %q", d.GetMediaType())
 }
@@ -215,7 +219,8 @@ func fulfillOne(ctx context.Context, conn Connection, q *pluginv1.RequestedQuali
 	m.Quality = line
 
 	cctx, cancel := withBudget(ctx, maxWrite, 2.0/3)
-	res, err := client.CreateAsk(cctx, holyarrs.AskBody{ID: t.id, Kind: t.kind, Quality: line, Follow: false})
+	want := holyarrs.AskBody{ID: t.id, Kind: t.kind, Quality: line, Seasons: m.Seasons, Follow: false}
+	res, err := client.CreateAsk(cctx, want)
 	cancel()
 
 	var ask *holyarrs.Ask
@@ -232,7 +237,7 @@ func fulfillOne(ctx context.Context, conn Connection, q *pluginv1.RequestedQuali
 	case err == nil:
 		// 2xx without an ask id: find what HolyArrs made rather than
 		// queue a target that cannot be tracked.
-		found, ferr := client.FindExistingAsk(ctx, m)
+		found, ferr := recoverAsk(ctx, client, want, m)
 		if ferr != nil {
 			return fail("HolyArrs accepted the request but returned no request id, and no matching request could be found")
 		}
@@ -274,12 +279,14 @@ func fulfillOne(ctx context.Context, conn Connection, q *pluginv1.RequestedQuali
 			ask = found
 			notes = append(notes, "reused existing HolyArrs request")
 		case holyarrs.IsAmbiguous(err):
-			found, ferr := client.FindExistingAsk(ctx, m)
+			found, ferr := recoverAsk(ctx, client, want, m)
 			if ferr != nil {
 				return fail(holyarrs.Describe(err) + "; retrying is safe: HolyArrs joins an existing request instead of making another")
 			}
 			ask = found
 			notes = append(notes, "recovered after an unclear answer from HolyArrs")
+		case code == http.StatusBadRequest && len(m.Seasons) > 0:
+			return fail(holyarrs.Describe(err) + "; HolyArrs may not list one of the requested seasons")
 		default:
 			return fail(holyarrs.Describe(err))
 		}
@@ -293,7 +300,9 @@ func fulfillOne(ctx context.Context, conn Connection, q *pluginv1.RequestedQuali
 	body := conn.ApproveFor(ask, q.GetIs4K())
 	var pending *pendingApproval
 	if conn.AutoApprove {
-		if ask.State == holyarrs.StateAsked {
+		if ask.State == holyarrs.StateAsked && othersWait(ask, m.Seasons) {
+			notes = append(notes, "not approved: someone else is on this HolyArrs request, which also asks for seasons Silo did not approve; approve it in HolyArrs")
+		} else if ask.State == holyarrs.StateAsked {
 			var note string
 			ask, note = approve(ctx, client, ask, body)
 			if note != "" {
@@ -329,10 +338,52 @@ func fulfillOne(ctx context.Context, conn Connection, q *pluginv1.RequestedQuali
 	return target
 }
 
+// recoverAsk finds the ask behind a create whose answer was lost. HolyArrs
+// leaves out the seasons it already keeps up to date, so that ask can name
+// fewer than were requested, but so can an older one. When this account has
+// only such an ask open, the same body is sent once more: HolyArrs joins or
+// widens the ask or makes the missing one, and answers that everything is in
+// the library when the ask at hand is all there was left to get.
+func recoverAsk(ctx context.Context, client *holyarrs.Client, want holyarrs.AskBody, m holyarrs.Match) (*holyarrs.Ask, error) {
+	asks, err := client.ListAsks(ctx, m.Kind)
+	if err != nil {
+		return nil, err
+	}
+	if ask, err := holyarrs.FindAsk(asks, m); err == nil {
+		return ask, nil
+	}
+	var part *holyarrs.Ask
+	for i := range asks {
+		a := &asks[i]
+		open := a.State == holyarrs.StateAsked || a.State == holyarrs.StateApproved
+		if a.Mine && open && a.Quality == m.Quality && m.Identifies(*a) && !a.Beyond(m.Seasons) && (part == nil || a.ID > part.ID) {
+			part = a
+		}
+	}
+	if part == nil {
+		return nil, holyarrs.ErrNotFound
+	}
+	cctx, cancel := withBudget(ctx, maxWrite, 2.0/3)
+	defer cancel()
+	res, err := client.CreateAsk(cctx, want)
+	if err != nil {
+		if _, body, _ := holyarrs.ParseError(err); body.InLibrary {
+			return part, nil
+		}
+		return nil, err
+	}
+	if res.Ask.ID <= 0 || !askFits(res, m) {
+		return nil, holyarrs.ErrNotFound
+	}
+	return &res.Ask, nil
+}
+
 // askFits validates the ask HolyArrs returned for a create: the same kind and
 // title, and the requested copy. HolyArrs lets lines on the main copy share
 // one open ask, so a joined ask may carry another main-copy line; a 4K target
-// must always get a 4K ask and an HD target never one.
+// must always get a 4K ask and an HD target never one. An ask for seasons may
+// name more than were requested (it was joined or widened) or fewer (HolyArrs
+// leaves out those it already keeps up to date), but not different ones.
 func askFits(res *holyarrs.AskResult, m holyarrs.Match) bool {
 	a := res.Ask
 	if a.Kind != m.Kind {
@@ -346,7 +397,19 @@ func askFits(res *holyarrs.AskResult, m holyarrs.Match) bool {
 	if a.FourK != (m.Quality == holyarrs.QualityFourK) {
 		return false
 	}
+	if !a.Covers(m.Seasons) && a.Beyond(m.Seasons) {
+		return false
+	}
 	return a.Quality == m.Quality || res.Joined || res.Already
+}
+
+// othersWait reports whether a waiting ask asks for more than the requested
+// seasons on someone else's behalf. Silo approved only its own seasons, and
+// approving fewer than the ask has would drop the rest of that person's
+// request, so such an ask is left to HolyArrs. Seasons only this account asked
+// for came from other Silo requests, which Silo approved too.
+func othersWait(ask *holyarrs.Ask, seasons []int) bool {
+	return ask.Beyond(seasons) && !(ask.Mine && len(ask.People) == 1)
 }
 
 // approve approves a waiting ask: Silo already approved the request. It
@@ -497,7 +560,7 @@ func (s *Server) CheckStatus(ctx context.Context, req *pluginv1.CheckStatusReque
 			continue
 		}
 		statuses = append(statuses, statusOf(ref, ask, nil, cs.conn.APIKey))
-		if tref.Pending != nil && ask.State == holyarrs.StateAsked {
+		if tref.Pending != nil && ask.State == holyarrs.StateAsked && !othersWait(ask, t.match.Seasons) {
 			waiting = append(waiting, pending{cs, ask, tref.Pending, len(statuses) - 1, ref.GetExternalId()})
 		}
 	}

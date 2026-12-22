@@ -8,6 +8,7 @@ package holyarrs
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -46,12 +47,15 @@ const (
 )
 
 // AskBody is the POST /api/v1/asks body for a movie or a show. Quality picks
-// a line by id; "4k" is the same as four_k: true. Seasons and episodes are
-// never sent: the plugin asks for whole shows (supports_seasons is off).
+// a line by id; "4k" is the same as four_k: true. Single episodes are never
+// sent.
 type AskBody struct {
 	ID      string `json:"id"`   // "tmdb:693134"; shows also take tvdb:, imdb:
 	Kind    string `json:"kind"` // movie | show
 	Quality string `json:"quality,omitempty"`
+	// Seasons are the seasons of a show to ask for, as TMDB numbers them
+	// (0: specials). Empty asks for the whole show.
+	Seasons []int `json:"seasons,omitempty"`
 	// Follow is always false: the ask must not land on the integration
 	// account's calendar.
 	Follow bool `json:"follow"`
@@ -85,6 +89,42 @@ type Ask struct {
 	// Adding: approved moments ago, title still being added.
 	Adding bool `json:"adding"`
 	Mine   bool `json:"mine"`
+	// Episodes are single episodes asked for, of seasons not asked for whole.
+	Episodes []AskEpisodes `json:"episodes"`
+	// FutureOnly: only what airs from when it was asked for.
+	FutureOnly bool `json:"future_only"`
+	// People are everyone who asked.
+	People []Asker `json:"people"`
+}
+
+// AskEpisodes names a season an ask wants single episodes of.
+type AskEpisodes struct {
+	Season int `json:"season"`
+}
+
+// Asker is one of the people on an ask.
+type Asker struct {
+	ID int64 `json:"id"`
+}
+
+// Covers reports whether the ask asks for all of seasons (empty: the whole
+// show). A movie ask covers the empty list.
+func (a Ask) Covers(seasons []int) bool {
+	if len(a.Seasons) == 0 && len(a.Episodes) == 0 && !a.FutureOnly {
+		return true
+	}
+	return len(seasons) > 0 && !slices.ContainsFunc(seasons, func(n int) bool { return !slices.Contains(a.Seasons, n) })
+}
+
+// Beyond reports whether the ask asks for anything outside seasons (empty:
+// the whole show, which nothing is outside of).
+func (a Ask) Beyond(seasons []int) bool {
+	if len(seasons) == 0 {
+		return false
+	}
+	return a.Covers(nil) || a.FutureOnly ||
+		slices.ContainsFunc(a.Seasons, func(n int) bool { return !slices.Contains(seasons, n) }) ||
+		slices.ContainsFunc(a.Episodes, func(e AskEpisodes) bool { return !slices.Contains(seasons, e.Season) })
 }
 
 // AskResult is the envelope of POST /asks and POST /asks/{id}/approve.

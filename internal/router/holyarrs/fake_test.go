@@ -19,7 +19,8 @@ const testKey = "test-api-key"
 
 // fake is an in-memory HolyArrs that follows the source's ask semantics
 // closely enough for the plugin: an open ask for the same title and line is
-// joined, a title in the library is a 409, the account auto-approves when it
+// joined when it covers the seasons asked for (a waiting one is widened to
+// them), a title in the library is a 409, the account auto-approves when it
 // holds auto_approve, and approve refuses asks that are not waiting.
 type fake struct {
 	t   *testing.T
@@ -206,9 +207,17 @@ func (f *fake) create(w http.ResponseWriter, body holyarrs.AskBody) {
 	}
 	for _, a := range f.asks {
 		if a.Kind == body.Kind && a.Ref == body.ID && a.Quality == body.Quality &&
-			(a.State == holyarrs.StateAsked || a.State == holyarrs.StateApproved) {
+			(a.State == holyarrs.StateAsked || a.State == holyarrs.StateApproved && a.Covers(body.Seasons)) {
 			already := a.Mine
 			a.Mine = true
+			if !already {
+				a.People = append(a.People, holyarrs.Asker{ID: 3})
+			}
+			if len(body.Seasons) == 0 {
+				a.Seasons = nil
+			} else if !a.Covers(body.Seasons) {
+				a.Seasons = append(a.Seasons, body.Seasons...)
+			}
 			reply(w, 200, map[string]any{"ask": a, "joined": !already, "already": already})
 			return
 		}
@@ -216,6 +225,7 @@ func (f *fake) create(w http.ResponseWriter, body holyarrs.AskBody) {
 	f.nextID++
 	_, num, _ := strings.Cut(body.ID, ":")
 	a := &holyarrs.Ask{ID: f.nextID, Kind: body.Kind, Ref: body.ID, Quality: body.Quality,
+		Seasons: body.Seasons, People: []holyarrs.Asker{{ID: 3}},
 		FourK: body.Quality == holyarrs.QualityFourK, State: holyarrs.StateAsked, Mine: true}
 	if strings.HasPrefix(body.ID, "tmdb:") {
 		a.TMDBID = num

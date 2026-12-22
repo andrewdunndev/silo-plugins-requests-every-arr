@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -41,7 +42,7 @@ func TestFulfillMovieHDApprovesThePendingAsk(t *testing.T) {
 	if tg.Wording.GetLabel() != "Searching" {
 		t.Fatalf("wording = %+v", tg.Wording)
 	}
-	if f.creates[0] != (holyarrs.AskBody{ID: "tmdb:693134", Kind: "movie", Quality: "standard", Follow: false}) {
+	if !reflect.DeepEqual(f.creates[0], holyarrs.AskBody{ID: "tmdb:693134", Kind: "movie", Quality: "standard", Follow: false}) {
 		t.Fatalf("create body = %+v", f.creates[0])
 	}
 	if _, approves, _ := f.counts(); approves != 1 {

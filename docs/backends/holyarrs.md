@@ -97,7 +97,7 @@ against the account's. An unreachable HolyArrs does not block saving.
 | Silo | HolyArrs |
 | --- | --- |
 | `movie` | ask `kind: "movie"`, `id: "tmdb:<id>"` (TMDB id required) |
-| `series` | ask `kind: "show"`, whole show, `id` from TMDB, else TVDB, else IMDb |
+| `series` | ask `kind: "show"`, `id` from TMDB, else TVDB, else IMDb; `seasons` when Silo names seasons, else the whole show |
 | 1080p | `quality: <hd_quality>` |
 | 2160p | `quality: <fourk_quality>` |
 
@@ -108,6 +108,27 @@ against the account's. An unreachable HolyArrs does not block saving.
   integration account's HolyArrs calendar.
 - The HolyArrs ask id is the target's external id and is kept even when
   approval fails.
+
+### Seasons
+
+The plugin declares `supports_seasons`, so Silo also sends it requests for the
+seasons a series in the library is missing. Seasons go out with TMDB's numbers,
+which HolyArrs uses too unless its show details source is changed (see
+limitations). A show's episode order does not matter: HolyArrs keeps TMDB's
+season numbers beside it.
+
+- HolyArrs adds the seasons to a show it already has and leaves the others
+  alone. It asks only for the ones it does not keep up to date yet, so the
+  request can name fewer seasons than Silo asked for.
+- An open request that covers the seasons is joined; a waiting one that does
+  not is widened. If someone else is on a waiting request that then has seasons
+  Silo did not approve, the plugin leaves its approval to a HolyArrs admin.
+- *Ready* in HolyArrs' answer is about the requested seasons only.
+- The status is that of the HolyArrs request, which can have more or fewer
+  seasons. Silo completes a season request only once its own library has every
+  requested season.
+- A season that has not aired waits as *Not out yet*. A season HolyArrs does
+  not list fails the target.
 
 ### Approval
 
@@ -143,9 +164,10 @@ instead of creating another. The plugin builds on that:
 | 409 *in the library, still being got*, no open ask | the matching ask if one exists; otherwise `queued` without an id (see limitations) |
 | other 409 (quality taken, already decided, part off …) | the open or available ask for exactly this title and quality, else `failed` with HolyArrs' reason. A 409 is not assumed to be a duplicate. |
 | 400 / 401 / 403 / 404 / 429 | `failed` with a short reason |
-| timeout, connection error, 5xx, unreadable 2xx | looks the ask up (`GET /api/v1/asks`); `failed` only if none is found — retrying is safe because HolyArrs joins |
+| timeout, connection error, 5xx, unreadable 2xx | looks the ask up (`GET /api/v1/asks`); `failed` only if none is found — retrying is safe because HolyArrs joins. If only an ask for some of the seasons is found, the same ask is sent once more, for the same reason |
 
-Look-ups match kind, TMDB id (or the id the ask was made by) and quality line,
+Look-ups match kind, TMDB id (or the id the ask was made by), quality line and
+seasons (the ask must cover all of them, and for named seasons still be open),
 prefer open asks to available ones and newer to older, never reuse a
 turned-down ask, and read at most 2,000 asks.
 
@@ -183,10 +205,14 @@ turned-down ask, and read at most 2,000 asks.
 - **No download progress yet.** HolyArrs' ask steps carry no byte counts, and
   the plugin does not yet correlate `/api/v1/downloads` records with asks, so
   `reports_download_progress` is off and no percentage or ETA is reported.
-- **Whole series only.** `supports_seasons` is off: series are requested whole,
-  and Silo does not send season-only requests to this plugin. HolyArrs does
-  support season and episode asks; enabling them needs season-numbering
-  verification first.
+- **Season numbers follow HolyArrs' show details source.** It is TMDB by
+  default, as in Silo. Set to TheTVDB or TVmaze, a show those number
+  differently gets that source's season of the same number.
+- **A new 4K copy takes every season HolyArrs keeps up to date.** HolyArrs
+  keeps seasons per show, not per copy, so the first 4K request for a season of
+  a show it already has in HD also gets the show's other kept seasons in 4K.
+- **Later seasons follow HolyArrs' new-seasons setting**, also for a show added
+  for named seasons.
 - **One HolyArrs account.** Every request is made by the integration account.
   HolyArrs' per-person attribution (`via_plugin`, `X-Holyarrs-For-User`) is
   only available to plugins HolyArrs itself runs, with tokens it issues in

@@ -107,12 +107,18 @@ proxy page, malformed JSON, an anonymous identity or a local-network session
 
 ### `POST /api/v1/asks`
 
-Body sent: `{"id": "tmdb:693134", "kind": "movie"|"show", "quality": "<line>", "follow": false}`.
+Body sent: `{"id": "tmdb:693134", "kind": "movie"|"show", "quality": "<line>", "seasons": [2, 3], "follow": false}`,
+with `seasons` only when Silo names seasons.
 
 - Movies accept only `tmdb:`; shows accept `tmdb:`, `tvdb:`, `tvmaze:`,
   `imdb:`. The plugin sends Silo's `tmdb`, else `tvdb`, else `imdb` (`tt…`).
 - `quality: "4k"` is the same as `four_k: true` (`makeAsk`).
-- Omitting `seasons` asks for the whole show.
+- Omitting `seasons` asks for the whole show. Season behaviour was checked
+  against HolyArrs 1.4.12 (`def912d09`): numbers are those of the show details
+  source, TMDB by default (`shows/add.go` `LookupShow`); a number it does not
+  list is a 400 (`pickSeasons`); for a show in the library the ask has only the
+  seasons not kept up to date (`notKept`); a waiting ask is widened
+  (`joinWider`), an approved one that lacks a season is left and a new ask made.
 - 201: new ask. 200: an open ask was reused, with `joined` (the account was
   added) or `already` (the account had asked). Body:
   `{"ask": View, "joined": bool, "already": bool}`.
@@ -131,7 +137,8 @@ Body sent: `{"id": "tmdb:693134", "kind": "movie"|"show", "quality": "<line>", "
 
 ### `GET /api/v1/asks/{id}` — `View` (`requests/views.go`)
 
-Fields read: `id`, `kind`, `tmdb_id`, `ref`, `four_k`, `quality`, `state`
+Fields read: `id`, `kind`, `tmdb_id`, `ref`, `seasons`,
+`episodes`, `future_only`, `people` (`id`), `four_k`, `quality`, `state`
 (`asked|approved|turned_down|available`), `title_id`, `step` (`kind`:
 `searching|downloading|importing|waiting_on_admin|waiting|not_out|not_kept`,
 `text` for approvers only), `problem`, `adding`, `mine`. HolyArrs shows an

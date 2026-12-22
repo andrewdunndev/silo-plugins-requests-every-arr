@@ -6,7 +6,7 @@
   "presentation": {
     "display_name": "Every *arr Requests",
     "summary": "Send Silo requests to Seerr, Radarr, Sonarr or HolyArrs from one plugin.",
-    "description_markdown": "One request plugin for every backend Silo users run: **Seerr** (Overseerr/Jellyseerr), **Radarr**, **Sonarr** and **HolyArrs**. Each is its own server type in Silo's request settings, so you can mix them and route between them with Silo's request routes.\n\n- Quality profile and folder can be left to the **requester** or to the **admin on approval** (Silo request options).\n- Seerr and HolyArrs requests can be approved **in Silo** or wait for approval **in Seerr / HolyArrs**.\n- Download progress for Seerr, Radarr and Sonarr; season requests for Sonarr.",
+    "description_markdown": "One request plugin for every backend Silo users run: **Seerr** (Overseerr/Jellyseerr), **Radarr**, **Sonarr** and **HolyArrs**. Each is its own server type in Silo's request settings, so you can mix them and route between them with Silo's request routes.\n\n- Quality profile and folder can be left to the **requester** or to the **admin on approval** (Silo request options).\n- Seerr and HolyArrs requests can be approved **in Silo** or wait for approval **in Seerr / HolyArrs**.\n- Download progress for Seerr, Radarr and Sonarr; season requests for Sonarr and HolyArrs.",
     "setup_markdown": "Install the plugin, then add request servers in Silo's request settings and pick the server type: Seerr, Radarr, Sonarr or HolyArrs. Enter the base URL and API key, test the connection to load profiles and folders, and choose who picks the quality profile and folder. See the README for each backend's account permissions.",
     "homepage_url": "https://github.com/grtn91/silo-plugins-requests-every-arr",
     "source_url": "https://github.com/grtn91/silo-plugins-requests-every-arr",
@@ -1056,7 +1056,7 @@
       "display_name": "HolyArrs",
       "description": "Fulfill content requests through HolyArrs.",
       "request_router": {
-        "supports_seasons": false,
+        "supports_seasons": true,
         "reports_download_progress": false,
         "wording": {
           "step": "HolyArrs",
