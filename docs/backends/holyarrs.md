@@ -173,7 +173,7 @@ instead of creating another. The plugin builds on that:
 | other 409 (quality taken, already decided, part off …) | the open or available ask for exactly this title and quality, else `failed` with HolyArrs' reason. A 409 is not assumed to be a duplicate. |
 | 400 / 401 / 403 / 404 | `failed` with a short reason |
 | 429 (weekly request limit or a rate limit), or no connection could be made | retried by Silo (see below) |
-| timeout, broken connection, 5xx, unreadable 2xx | looks the ask up (`GET /api/v1/asks`); if only an ask for some of the seasons is found, the same ask is sent once more, and if HolyArrs then answers that everything is ready, `completed` without an external id; if none is found, `failed` until an admin checks HolyArrs (see below) |
+| timeout, broken connection, 5xx, unreadable 2xx | looks the ask up (`GET /api/v1/asks`); if none for all requested seasons is found, `failed` until an admin checks HolyArrs (see below) |
 
 **Silo retries by itself only when HolyArrs surely made no ask.** The plugin
 reads the account (`GET /api/v1/auth/me`) once per connection before it asks
@@ -187,7 +187,9 @@ before it marks the request failed with the last reason.
 the answer to the ask is lost and the look-up does not find it, the target is
 `failed` and says to check HolyArrs before pressing Retry. HolyArrs joins open
 asks only: if an admin turned the ask down in the meantime, submitting it again
-would make a new one, and with approval in Silo approve it.
+would make a new one, and with approval in Silo approve it. An ask for only
+some of the requested seasons does not count as found: HolyArrs makes such an
+ask when it keeps the others already, but it may as well be an older one.
 
 Silo cannot retry one target of several, so when one call carries several
 targets and any of them succeeded, was refused for good or may have been made,

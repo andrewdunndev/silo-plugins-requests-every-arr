@@ -1,6 +1,7 @@
 package holyarrsrouter
 
 import (
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -256,40 +257,33 @@ func TestFulfillSeasonsInLibrary(t *testing.T) {
 }
 
 // HolyArrs leaves out seasons it keeps already, so the ask behind a lost
-// answer can name fewer than were requested.
+// answer can name fewer than were requested. So can an older ask, and nothing
+// tells the two apart: neither is tracked, approved or asked for again.
 func TestFulfillLostAnswerForFewerSeasons(t *testing.T) {
 	for name, requested := range map[string][]int32{"whole show": nil, "named seasons": {1, 2}} {
 		for _, state := range []string{holyarrs.StateAsked, holyarrs.StateApproved} {
-			t.Run(name+" "+state, func(t *testing.T) {
-				f := newFake(t)
-				f.onCreate = func(w http.ResponseWriter, _ holyarrs.AskBody) bool {
-					if len(f.creates) == 1 {
+			for _, code := range []int{201, 503} { // without an ask id, or no answer
+				t.Run(fmt.Sprintf("%s %s %d", name, state, code), func(t *testing.T) {
+					f := newFake(t)
+					f.onCreate = func(w http.ResponseWriter, _ holyarrs.AskBody) bool {
 						a := showAsk(5, state, 2)
-						a.Mine, a.People = true, []holyarrs.Asker{{ID: 3}}
-						if state == holyarrs.StateApproved {
-							approveInPlace(&a)
-						}
+						a.Mine = true
 						f.asks = append(f.asks, &a)
-						reply(w, 503, nil)
+						reply(w, code, map[string]any{})
 						return true
 					}
-					if state == holyarrs.StateApproved {
-						reply(w, 409, map[string]any{"error": "x", "title_id": 9, "ready": false})
-						return true
+					tg := one(t, fulfill(t, showSeasons(requested...), []*pluginv1.RequestedQuality{hd}, f.conn("c1", nil)))
+					if creates, approves, _ := f.counts(); tg.Status != "failed" || tg.ExternalId != "" || !strings.HasSuffix(tg.Message, mayExist) || creates != 1 || approves != 0 {
+						t.Fatalf("target = %+v, creates = %d, approves = %d", tg, creates, approves)
 					}
-					return false // joined and widened
-				}
-				tg := one(t, fulfill(t, showSeasons(requested...), []*pluginv1.RequestedQuality{hd}, f.conn("c1", nil)))
-				if !strings.HasPrefix(tg.ExternalId, "5") || tg.Status != "queued" || len(f.asks) != 1 || len(f.creates) != 2 {
-					t.Fatalf("target = %+v, asks = %d, creates = %d", tg, len(f.asks), len(f.creates))
-				}
-			})
+				})
+			}
 		}
 	}
 }
 
-// An older ask for some of the seasons is not the lost one: the rest is asked
-// for, and that ask is the one tracked.
+// The ask HolyArrs made is declined before the look-up. The older ask for some
+// of the seasons must not lead to a replacement for it.
 func TestFulfillLostAnswerBesideAnOlderAsk(t *testing.T) {
 	f := newFake(t)
 	old := showAsk(5, holyarrs.StateApproved, 1)
@@ -299,12 +293,15 @@ func TestFulfillLostAnswerBesideAnOlderAsk(t *testing.T) {
 		if len(f.creates) > 1 {
 			return false
 		}
-		reply(w, 503, nil)
+		made := showAsk(6, holyarrs.StateTurnedDown, 2)
+		made.Mine = true
+		f.asks = append(f.asks, &made)
+		reply(w, 502, nil)
 		return true
 	}
 	tg := one(t, fulfill(t, showSeasons(1, 2), []*pluginv1.RequestedQuality{hd}, f.conn("c1", nil)))
-	if tg.Status != "queued" || strings.HasPrefix(tg.ExternalId, "5") || len(f.asks) != 2 {
-		t.Fatalf("target = %+v, asks = %d", tg, len(f.asks))
+	if creates, approves, _ := f.counts(); tg.Status != "failed" || tg.ExternalId != "" || !strings.HasSuffix(tg.Message, mayExist) || creates != 1 || approves != 0 {
+		t.Fatalf("target = %+v, creates = %d, approves = %d", tg, creates, approves)
 	}
 }
 
@@ -355,34 +352,6 @@ func TestDecidedByAnotherBeforeOurApproval(t *testing.T) {
 	}
 }
 
-// When the second answer says every requested season is in, the older ask is
-// not what is left to track: the target is done, as on a first 409.
-func TestFulfillLostAnswerThenReady(t *testing.T) {
-	for name, lost := range map[string]func(w http.ResponseWriter){
-		"no answer": func(w http.ResponseWriter) { reply(w, 503, nil) },
-		"no ask id": func(w http.ResponseWriter) { reply(w, 201, map[string]any{}) },
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newFake(t)
-			old := showAsk(5, holyarrs.StateApproved, 1)
-			old.Mine = true
-			f.addAsk(old)
-			f.onCreate = func(w http.ResponseWriter, _ holyarrs.AskBody) bool {
-				if len(f.creates) == 1 {
-					lost(w)
-				} else {
-					reply(w, 409, map[string]any{"error": "x", "title_id": 9, "ready": true})
-				}
-				return true
-			}
-			tg := one(t, fulfill(t, showSeasons(1, 2), []*pluginv1.RequestedQuality{hd}, f.conn("c1", nil)))
-			if tg.Status != "completed" || tg.ExternalId != "" || tg.ExternalStatus != holyarrs.StateAvailable || len(f.creates) != 2 {
-				t.Fatalf("target = %+v, creates = %d", tg, len(f.creates))
-			}
-		})
-	}
-}
-
 // An ask for single episodes or for future seasons only gives neither a
 // season nor the whole show: it is not taken from HolyArrs' answer, nor as
 // the ask behind a lost one.
@@ -428,28 +397,6 @@ func TestFulfillRefusesEpisodeAndFutureOnlyAsks(t *testing.T) {
 				t.Fatalf("target = %+v, creates = %d, approves = %d", tg, creates, approves)
 			}
 		})
-	}
-}
-
-// The second answer after a lost one is checked like the first.
-func TestFulfillLostAnswerThenAnEpisodeAsk(t *testing.T) {
-	f := newFake(t)
-	old := showAsk(5, holyarrs.StateApproved, 1)
-	old.Mine = true
-	f.addAsk(old)
-	f.onCreate = func(w http.ResponseWriter, _ holyarrs.AskBody) bool {
-		if len(f.creates) == 1 {
-			reply(w, 503, nil)
-			return true
-		}
-		a := showAsk(6, holyarrs.StateAsked)
-		a.Episodes = []holyarrs.AskEpisodes{{Season: 2}}
-		reply(w, 200, map[string]any{"ask": a, "joined": true})
-		return true
-	}
-	tg := one(t, fulfill(t, showSeasons(1, 2), []*pluginv1.RequestedQuality{hd}, f.conn("c1", nil)))
-	if _, approves, _ := f.counts(); tg.Status != "failed" || tg.ExternalId != "" || approves != 0 {
-		t.Fatalf("target = %+v, approves = %d", tg, approves)
 	}
 }
 

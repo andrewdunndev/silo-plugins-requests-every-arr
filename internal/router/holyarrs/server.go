@@ -236,17 +236,6 @@ func fulfillOne(ctx context.Context, conn Connection, q *pluginv1.RequestedQuali
 		target.Message = msg
 		return target, false
 	}
-	// Nothing to get, so HolyArrs made no ask: report it done without an id
-	// rather than invent one.
-	ready := func(body holyarrs.ErrorBody) (*pluginv1.FulfillmentTarget, bool) {
-		target.Status = holyarrs.SiloCompleted
-		target.ExternalStatus = holyarrs.StateAvailable
-		target.Message = "already in HolyArrs' library"
-		if body.Server != "" {
-			target.Message = "already available on a media server HolyArrs knows"
-		}
-		return target, false
-	}
 	if errs := conn.FieldErrors(); len(errs) > 0 {
 		return fail(joinFieldErrors(errs))
 	}
@@ -261,7 +250,9 @@ func fulfillOne(ctx context.Context, conn Connection, q *pluginv1.RequestedQuali
 	m := t.match
 	m.Quality = line
 	// Bounded, so a HolyArrs that hangs is answered before the host gives up on
-	// the call and on its other targets.
+	// the call and on its other targets. Only an ask for all the seasons counts:
+	// one for some of them may be what HolyArrs made of a lost create (it leaves
+	// out seasons it keeps already), but may as well be older.
 	lookUp := func() (*holyarrs.Ask, error) {
 		lctx, cancel := withBudget(ctx, maxRead, 0.5)
 		defer cancel()
@@ -269,8 +260,7 @@ func fulfillOne(ctx context.Context, conn Connection, q *pluginv1.RequestedQuali
 	}
 
 	cctx, cancel := withBudget(ctx, maxWrite, 2.0/3)
-	want := holyarrs.AskBody{ID: t.id, Kind: t.kind, Quality: line, Seasons: m.Seasons, Follow: false}
-	res, err := client.CreateAsk(cctx, want)
+	res, err := client.CreateAsk(cctx, holyarrs.AskBody{ID: t.id, Kind: t.kind, Quality: line, Seasons: m.Seasons, Follow: false})
 	cancel()
 
 	var ask *holyarrs.Ask
@@ -290,10 +280,7 @@ func fulfillOne(ctx context.Context, conn Connection, q *pluginv1.RequestedQuali
 	case err == nil:
 		// 2xx without an ask id: find what HolyArrs made rather than
 		// queue a target that cannot be tracked.
-		found, have, ferr := recoverAsk(ctx, client, want, m)
-		if have.Ready {
-			return ready(have)
-		}
+		found, ferr := lookUp()
 		if ferr != nil {
 			return fail("HolyArrs accepted the request but returned no request id, and no matching request could be found" + mayExist)
 		}
@@ -303,7 +290,15 @@ func fulfillOne(ctx context.Context, conn Connection, q *pluginv1.RequestedQuali
 		switch {
 		case isStatus && code == http.StatusConflict && body.InLibrary:
 			if body.Ready {
-				return ready(body)
+				// Nothing to get, so HolyArrs made no ask: report it done
+				// without an id rather than invent one.
+				target.Status = holyarrs.SiloCompleted
+				target.ExternalStatus = holyarrs.StateAvailable
+				target.Message = "already in HolyArrs' library"
+				if body.Server != "" {
+					target.Message = "already available on a media server HolyArrs knows"
+				}
+				return target, false
 			}
 			found, ferr := lookUp()
 			if ferr != nil {
@@ -327,10 +322,7 @@ func fulfillOne(ctx context.Context, conn Connection, q *pluginv1.RequestedQuali
 			ask = found
 			notes = append(notes, "reused existing HolyArrs request")
 		case holyarrs.IsAmbiguous(err) && !holyarrs.IsSafeToResend(err):
-			found, have, ferr := recoverAsk(ctx, client, want, m)
-			if have.Ready {
-				return ready(have)
-			}
+			found, ferr := lookUp()
 			if ferr != nil {
 				return fail(holyarrs.Describe(err) + mayExist)
 			}
@@ -386,54 +378,6 @@ func fulfillOne(ctx context.Context, conn Connection, q *pluginv1.RequestedQuali
 	target.Message = safeerr.Scrub(joinMessages(append(notes, mapped.Message)...), conn.APIKey)
 	target.Wording = wording(mapped)
 	return target, false
-}
-
-// recoverAsk finds the ask behind a create whose answer was lost. HolyArrs
-// leaves out the seasons it already keeps up to date, so that ask can name
-// fewer than were requested, but so can an older one. When this account has
-// only such an ask open, the same body is sent once more: HolyArrs joins or
-// widens the ask or makes the missing one, and answers that everything is in
-// the library when the ask at hand is all there was left to get. When that
-// answer says everything is ready, no ask is left to track: it is returned
-// instead of one.
-func recoverAsk(ctx context.Context, client *holyarrs.Client, want holyarrs.AskBody, m holyarrs.Match) (ask *holyarrs.Ask, have holyarrs.ErrorBody, err error) {
-	lctx, lcancel := withBudget(ctx, maxRead, 0.5)
-	asks, err := client.ListAsks(lctx, m.Kind)
-	lcancel()
-	if err != nil {
-		return nil, have, err
-	}
-	if ask, err := holyarrs.FindAsk(asks, m); err == nil {
-		return ask, have, nil
-	}
-	var part *holyarrs.Ask
-	for i := range asks {
-		a := &asks[i]
-		open := a.State == holyarrs.StateAsked || a.State == holyarrs.StateApproved
-		if a.Mine && open && a.Quality == m.Quality && m.Identifies(*a) && a.Narrows(m.Seasons) && (part == nil || a.ID > part.ID) {
-			part = a
-		}
-	}
-	if part == nil {
-		return nil, have, holyarrs.ErrNotFound
-	}
-	cctx, cancel := withBudget(ctx, maxWrite, 2.0/3)
-	defer cancel()
-	res, err := client.CreateAsk(cctx, want)
-	if err != nil {
-		_, body, _ := holyarrs.ParseError(err)
-		switch {
-		case body.InLibrary && body.Ready:
-			return nil, body, nil
-		case body.InLibrary:
-			return part, have, nil
-		}
-		return nil, have, err
-	}
-	if res.Ask.ID <= 0 || !askFits(res, m) {
-		return nil, have, holyarrs.ErrNotFound
-	}
-	return &res.Ask, have, nil
 }
 
 // askFits validates the ask HolyArrs returned for a create: the same kind and
