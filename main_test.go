@@ -99,6 +99,12 @@ func TestRequesterOptionsAndChoosers(t *testing.T) {
 	}
 }
 
+func TestHolyArrsSupportsSeasons(t *testing.T) {
+	if !capability(t, loadManifest(t), "holyarrs").GetRequestRouter().GetSupportsSeasons() {
+		t.Error("holyarrs must declare supports_seasons")
+	}
+}
+
 func TestArrCapabilitiesPinTheirService(t *testing.T) {
 	m := loadManifest(t)
 	for _, tc := range []struct {

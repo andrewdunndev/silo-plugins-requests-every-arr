@@ -13,7 +13,7 @@ Silo's request routes:
 | `seerr` | Seerr | whole series | yes | Silo **or Seerr** | quality profile, root folder |
 | `radarr` | Radarr | – | yes | Silo | quality profile, root folder |
 | `sonarr` | Sonarr | yes | yes | Silo | quality profile, root folder |
-| `holyarrs` | HolyArrs | whole series | no | Silo **or HolyArrs** | Pick rules, Library folder |
+| `holyarrs` | HolyArrs | yes | no | Silo **or HolyArrs** | Pick rules, Library folder |
 
 It replaces three plugins whose code it carries:
 [silo-plugins-requests-seerr](https://github.com/Silo-Community/silo-plugins-requests-seerr),

@@ -107,12 +107,22 @@ proxy page, malformed JSON, an anonymous identity or a local-network session
 
 ### `POST /api/v1/asks`
 
-Body sent: `{"id": "tmdb:693134", "kind": "movie"|"show", "quality": "<line>", "follow": false}`.
+Body sent: `{"id": "tmdb:693134", "kind": "movie"|"show", "quality": "<line>", "seasons": [2, 3], "follow": false}`,
+with `seasons` only when Silo names seasons.
 
 - Movies accept only `tmdb:`; shows accept `tmdb:`, `tvdb:`, `tvmaze:`,
   `imdb:`. The plugin sends Silo's `tmdb`, else `tvdb`, else `imdb` (`tt…`).
 - `quality: "4k"` is the same as `four_k: true` (`makeAsk`).
-- Omitting `seasons` asks for the whole show.
+- Omitting `seasons` asks for the whole show. Season behaviour was checked
+  against HolyArrs 1.4.12 (`def912d09`): numbers are those of the show details
+  source, TMDB by default (`shows/add.go` `LookupShow`); a number it does not
+  list is a 400 (`pickSeasons`); for a show in the library the ask has only the
+  seasons not kept up to date (`notKept`); a waiting ask is widened
+  (`joinWider`), an approved one that lacks a season is left and a new ask made.
+  A new ask can have fewer seasons than were sent, but never episodes. A waiting
+  ask for single episodes only does not take the seasons (`widen` reads its
+  empty season list as the whole show), so the answer is still for those
+  episodes and the plugin refuses it.
 - 201: new ask. 200: an open ask was reused, with `joined` (the account was
   added) or `already` (the account had asked). Body:
   `{"ask": View, "joined": bool, "already": bool}`.
@@ -134,7 +144,8 @@ Body sent: `{"id": "tmdb:693134", "kind": "movie"|"show", "quality": "<line>", "
 
 ### `GET /api/v1/asks/{id}` — `View` (`requests/views.go`)
 
-Fields read: `id`, `kind`, `tmdb_id`, `ref`, `four_k`, `quality`, `state`
+Fields read: `id`, `kind`, `tmdb_id`, `ref`, `seasons`,
+`episodes`, `future_only`, `four_k`, `quality`, `state`
 (`asked|approved|turned_down|available`), `title_id`, `step` (`kind`:
 `searching|downloading|importing|waiting_on_admin|waiting|not_out|not_kept`,
 `text` for approvers only), `problem`, `adding`, `mine`. HolyArrs shows an
@@ -169,7 +180,9 @@ plugin keeps the target queued and says who can pick one. HolyArrs applies `pick
 no options at all. When the copy already exists it is kept and `notice` says
 so. Accepts
 asks in `asked` **and `turned_down`** (`approve.go` `decideAsk`), so the plugin
-only approves asks it saw in `asked`. 409 `ErrNotOpen`: decided first by
+only approves asks it saw in `asked`, on a read made right before the call.
+The body has no way to say which version of the ask is meant (`decideAsk`
+reads it anew), so a change after that read is approved too. 409 `ErrNotOpen`: decided first by
 someone else. 503 `ErrNotAddedSlow`: the metadata server was slow; the ask is
 back to `asked` and should be approved again. The approval may turn the ask
 down instead when the title streams on the owner's services (`notice` in the

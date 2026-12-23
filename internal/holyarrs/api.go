@@ -134,6 +134,7 @@ type Match struct {
 	TMDBID  string   // empty when Silo has none
 	Refs    []string // every id the plugin could have asked by, e.g. tmdb:1, tvdb:2
 	Quality string
+	Seasons []int // the requested seasons of a show; empty: the whole show
 }
 
 // Identifies reports whether a is an ask for the same title as m.
@@ -153,14 +154,19 @@ func (m Match) Identifies(a Ask) bool {
 }
 
 // FindAsk returns the best ask in asks for m: same kind, title and quality
-// line; open asks before available ones, then the newest. Turned-down asks are
-// never reused: a new Silo request must not inherit someone's refusal, and
-// approving one would overrule it.
+// line, asking for all of m's seasons; open asks before available ones, then
+// the newest. Turned-down asks are never reused: a new Silo request must not
+// inherit someone's refusal, and approving one would overrule it. Nor is an
+// available ask reused for named seasons: it says what was in when it was
+// done, which need not include a season or episodes that came later.
 func FindAsk(asks []Ask, m Match) (*Ask, error) {
 	var best *Ask
 	for i := range asks {
 		a := &asks[i]
-		if a.ID <= 0 || !m.Identifies(*a) || a.Quality != m.Quality {
+		if a.ID <= 0 || !m.Identifies(*a) || a.Quality != m.Quality || !a.Covers(m.Seasons) {
+			continue
+		}
+		if len(m.Seasons) > 0 && a.State == StateAvailable {
 			continue
 		}
 		rank := statePriority(a.State)

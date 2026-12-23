@@ -233,6 +233,34 @@ func TestFindAskMatching(t *testing.T) {
 	}
 }
 
+func TestFindAskMatchesSeasons(t *testing.T) {
+	ask := func(id int64, state string, seasons ...int) Ask {
+		return Ask{ID: id, Kind: KindShow, TMDBID: "10", Quality: QualityStandard, State: state, Seasons: seasons}
+	}
+	future, episodes := ask(8, StateApproved), ask(9, StateApproved)
+	future.FutureOnly, episodes.Episodes = true, []AskEpisodes{{Season: 2}}
+	asks := []Ask{ask(1, StateApproved, 1, 2), ask(2, StateApproved, 1), ask(3, StateAvailable, 3), future, episodes}
+	for _, tc := range []struct {
+		name    string
+		asks    []Ask
+		seasons []int
+		want    int64 // 0: none
+	}{
+		{"covered by a wider ask", asks, []int{2}, 1},
+		{"newest that covers", asks, []int{1}, 2},
+		{"partly covered", asks, []int{2, 3}, 0},
+		{"available is not reused", asks, []int{3}, 0},
+		{"whole show is not a season ask", asks, nil, 0},
+		{"whole show ask covers a season", append(asks, ask(4, StateAsked)), []int{5}, 4},
+		{"whole show", append(asks, ask(4, StateAsked)), nil, 4},
+	} {
+		got, err := FindAsk(tc.asks, Match{Kind: KindShow, TMDBID: "10", Quality: QualityStandard, Seasons: tc.seasons})
+		if (tc.want == 0) != errors.Is(err, ErrNotFound) || got != nil && got.ID != tc.want {
+			t.Errorf("%s: got %+v err %v, want ask %d", tc.name, got, err, tc.want)
+		}
+	}
+}
+
 func TestDescribeNeverEchoesProxyPages(t *testing.T) {
 	c := serve(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadGateway)
@@ -383,5 +411,26 @@ func TestLiveHolyArrs(t *testing.T) {
 	t.Logf("movie lines %+v show lines %+v", l.Qualities.Movie, l.Qualities.Show)
 	if _, err := c.ListAsks(ctx, KindMovie); err != nil {
 		t.Fatalf("ListAsks: %s", Describe(err))
+	}
+}
+
+func TestAskNarrows(t *testing.T) {
+	for name, tc := range map[string]struct {
+		ask     Ask
+		seasons []int
+		want    bool
+	}{
+		"some of the seasons":       {Ask{Seasons: []int{2}}, []int{1, 2}, true},
+		"some of the whole show":    {Ask{Seasons: []int{2}}, nil, true},
+		"another season too":        {Ask{Seasons: []int{2, 3}}, []int{1, 2}, false},
+		"the whole show":            {Ask{}, nil, false},
+		"single episodes":           {Ask{Episodes: []AskEpisodes{{Season: 2}}}, []int{2}, false},
+		"a season and an episode":   {Ask{Seasons: []int{1}, Episodes: []AskEpisodes{{Season: 2}}}, []int{1, 2}, false},
+		"future seasons only":       {Ask{FutureOnly: true}, nil, false},
+		"future only with a season": {Ask{FutureOnly: true, Seasons: []int{2}}, nil, false},
+	} {
+		if got := tc.ask.Narrows(tc.seasons); got != tc.want {
+			t.Errorf("%s: Narrows = %v", name, got)
+		}
 	}
 }
