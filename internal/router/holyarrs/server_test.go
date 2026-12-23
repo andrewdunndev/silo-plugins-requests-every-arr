@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -612,6 +613,7 @@ func TestFulfillHangAnswersBeforeTheDeadline(t *testing.T) {
 // every target again, the ones HolyArrs already has included.
 func TestFulfillHangAfterTheAskKeepsTheOtherTargets(t *testing.T) {
 	list := func(r *http.Request) bool { return r.Method == "GET" && r.URL.Path == "/api/v1/asks" }
+	var approving atomic.Bool
 	for name, c := range map[string]struct {
 		code   int
 		body   string // the create's answer; empty: the fake's own
@@ -623,7 +625,13 @@ func TestFulfillHangAfterTheAskKeepsTheOtherTargets(t *testing.T) {
 		"2xx without an ask id": {201, `{}`, list, "failed", checkFirst},
 		"in the library":        {409, `{"error": "in the library", "title_id": 5}`, list, "queued", "already has this title"},
 		"other conflict":        {409, `{"error": "already decided"}`, list, "failed", "HTTP 409"},
-		"approval":              {0, "", func(r *http.Request) bool { return strings.HasPrefix(r.URL.Path, "/api/v1/asks/") }, "queued", "not approved yet"},
+		"read before approval":  {0, "", func(r *http.Request) bool { return strings.HasPrefix(r.URL.Path, "/api/v1/asks/") }, "queued", "could not be checked again"},
+		"approval and the read after it": {0, "", func(r *http.Request) bool {
+			if strings.HasSuffix(r.URL.Path, "/approve") {
+				approving.Store(true)
+			}
+			return approving.Load() && strings.HasPrefix(r.URL.Path, "/api/v1/asks/")
+		}, "queued", "created in HolyArrs but not approved yet"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
