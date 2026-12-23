@@ -6,11 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -270,6 +273,92 @@ func TestDescribeNeverEchoesProxyPages(t *testing.T) {
 	}
 	if !IsAmbiguous(err) {
 		t.Fatal("5xx is ambiguous")
+	}
+}
+
+func TestIsTransient(t *testing.T) {
+	for name, tc := range map[string]struct {
+		handler http.HandlerFunc
+		want    bool
+	}{
+		"503": {func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(503) }, true},
+		"429": {func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(429) }, true},
+		"401": {func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(401) }, false},
+		"409": {func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(409) }, false},
+		"not JSON": {func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte("<html>sign in</html>"))
+		}, false},
+		"body cut short": {cutShort, true},
+		"redirect elsewhere": {func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Location", "http://other.invalid/")
+			w.WriteHeader(302)
+		}, false},
+	} {
+		_, err := serve(t, tc.handler).GetAsk(context.Background(), 1)
+		if err == nil || IsTransient(err) != tc.want {
+			t.Errorf("%s: IsTransient(%v) = %v, want %v", name, err, !tc.want, tc.want)
+		}
+	}
+	if IsTransient(nil) || IsTransient(ErrNotFound) || IsTransient(ErrNotAuthenticated) {
+		t.Error("no error and the plugin's own answers are not transient")
+	}
+	reset := fmt.Errorf("httpclient: decode response: %w", &net.OpError{Op: "read", Err: syscall.ECONNRESET})
+	if !IsTransient(reset) {
+		t.Error("a connection reset while the body is read is transient")
+	}
+}
+
+// cutShort breaks the connection before the whole promised body is sent.
+func cutShort(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Length", "100")
+	w.WriteHeader(201)
+	_, _ = w.Write([]byte(`{"id": 1, "ki`))
+}
+
+func TestDescribeTellsACutAnswerFromInvalidJSON(t *testing.T) {
+	_, err := serve(t, cutShort).CreateAsk(context.Background(), AskBody{})
+	if msg := Describe(err); !IsAmbiguous(err) || !strings.Contains(msg, "broke") || strings.Contains(msg, "base URL") {
+		t.Fatalf("Describe(%v) = %q", err, msg)
+	}
+}
+
+func TestIsSafeToResend(t *testing.T) {
+	create := func(h http.HandlerFunc) error {
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		defer cancel()
+		_, err := serve(t, h).CreateAsk(ctx, AskBody{})
+		return err
+	}
+	code := func(c int) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(c) }
+	}
+	srv := httptest.NewServer(http.NotFoundHandler())
+	srv.Close()
+	_, refused := New(srv.URL, testKey).CreateAsk(context.Background(), AskBody{})
+	for name, tc := range map[string]struct {
+		err  error
+		want bool
+	}{
+		"connection refused": {refused, true},
+		"unknown host":       {&url.Error{Op: "Post", Err: &net.OpError{Op: "dial", Err: &net.DNSError{IsNotFound: true}}}, true},
+		"429":                {create(code(429)), true},
+		"500":                {create(code(500)), false},
+		"502":                {create(code(502)), false},
+		"503":                {create(code(503)), false},
+		"409":                {create(code(409)), false},
+		"body cut short":     {create(cutShort), false},
+		"no answer in time": {create(func(_ http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(io.Discard, r.Body)
+			<-r.Context().Done()
+		}), false},
+		"connection dropped": {create(func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }), false},
+	} {
+		if tc.err == nil || IsSafeToResend(tc.err) != tc.want {
+			t.Errorf("%s: IsSafeToResend(%v) = %v, want %v", name, tc.err, !tc.want, tc.want)
+		}
+	}
+	if IsSafeToResend(nil) {
+		t.Error("a write that succeeded must not be sent again")
 	}
 }
 

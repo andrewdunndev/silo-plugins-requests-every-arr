@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"github.com/grtn91/silo-plugins-requests-every-arr/internal/safehttp"
+	"io"
+	"net"
 	"net/http"
 	"strings"
 	"unicode/utf8"
@@ -33,6 +35,9 @@ type ErrorBody struct {
 	// StorageGroup is set on the conflict HolyArrs answers when the storage
 	// group a new title falls to leaves the folder to a person.
 	StorageGroup string `json:"storage_group"`
+	// PerWeek is set on the 429 HolyArrs answers when the account has used
+	// up its weekly ask limit.
+	PerWeek int `json:"per_week"`
 	// InLibrary is set when the body carried a title_id or a server, which
 	// only the in-library conflict sends.
 	InLibrary bool `json:"-"`
@@ -75,6 +80,34 @@ func IsAmbiguous(err error) bool {
 	return true
 }
 
+// IsSafeToResend reports whether err proves that HolyArrs did not act on a
+// write: the connection was never made, or the answer was 429. A 5xx, a
+// timeout and a broken answer prove nothing: the write may have gone through.
+func IsSafeToResend(err error) bool {
+	if code, _, ok := ParseError(err); ok {
+		return code == http.StatusTooManyRequests
+	}
+	op, ok := errors.AsType[*net.OpError](err)
+	return ok && op.Op == "dial" // a failed DNS lookup included
+}
+
+// IsTransient reports whether the cause of err may go away by itself: HolyArrs
+// could not be reached, did not answer in time or broke off its answer, failed
+// with a 5xx, or answered 429 (a rate limit or the account's weekly ask limit).
+// That is enough to repeat a read; for a write see IsSafeToResend.
+func IsTransient(err error) bool {
+	if code, _, ok := ParseError(err); ok {
+		return code >= http.StatusInternalServerError || code == http.StatusTooManyRequests
+	}
+	if errors.Is(err, safehttp.ErrCrossOriginRedirect) {
+		return false
+	}
+	// A body cut short is a decode error to the SDK, but wraps ErrUnexpectedEOF
+	// or the network error; invalid JSON wraps neither.
+	_, transport := errors.AsType[net.Error](err)
+	return transport || errors.Is(err, io.ErrUnexpectedEOF)
+}
+
 // maxMessageRunes bounds messages taken from upstream error bodies.
 const maxMessageRunes = 300
 
@@ -88,7 +121,7 @@ func Describe(err error) string {
 	// HolyArrs' own error text is never passed on: an error that echoes the
 	// request, or a proxy page, could carry a credential. The status code
 	// and a locally written explanation say what went wrong.
-	if code, _, ok := ParseError(err); ok {
+	if code, body, ok := ParseError(err); ok {
 		switch {
 		case code == http.StatusConflict:
 			return "HolyArrs refused it as a conflict: already decided, already asked, or the quality is taken (HTTP 409)"
@@ -100,6 +133,8 @@ func Describe(err error) string {
 			return "the HolyArrs account behind the API key may not do this (HTTP 403)"
 		case code == http.StatusNotFound:
 			return "HolyArrs answered 404 Not Found; check the base URL (HTTP 404)"
+		case code == http.StatusTooManyRequests && body.PerWeek > 0:
+			return "the HolyArrs account behind the API key has used up its weekly request limit; try again later or raise the limit in HolyArrs (HTTP 429)"
 		case code == http.StatusTooManyRequests:
 			return "HolyArrs is rate limiting requests; try again later (HTTP 429)"
 		case code >= http.StatusInternalServerError:
@@ -119,6 +154,8 @@ func Describe(err error) string {
 	}
 	msg := err.Error()
 	switch {
+	case strings.Contains(msg, "decode response") && IsTransient(err):
+		return "the connection to HolyArrs broke before its answer was complete"
 	case strings.Contains(msg, "decode response"):
 		return "HolyArrs sent a response that is not the expected JSON; check the base URL"
 	case strings.Contains(msg, "response too large"):

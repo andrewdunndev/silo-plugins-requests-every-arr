@@ -2,6 +2,7 @@ package holyarrsrouter
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -48,6 +49,8 @@ type fake struct {
 	onCreate  func(w http.ResponseWriter, body holyarrs.AskBody) bool
 	onApprove func(w http.ResponseWriter, id int64) bool
 	onGet     func(w http.ResponseWriter, id int64) bool
+	onList    func(w http.ResponseWriter) bool
+	onMe      func(w http.ResponseWriter) bool
 }
 
 func newFake(t *testing.T) *fake {
@@ -110,6 +113,9 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == "GET" && path == "/api/v1/auth/me":
 		f.getMe++
+		if f.onMe != nil && f.onMe(w) {
+			return
+		}
 		reply(w, 200, f.me)
 	case r.Method == "GET" && path == "/api/v1/pick-rules":
 		if !f.has("manage_library") {
@@ -127,6 +133,9 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 		reply(w, 200, f.limit)
 	case r.Method == "GET" && path == "/api/v1/asks":
 		f.lists++
+		if f.onList != nil && f.onList(w) {
+			return
+		}
 		var out []holyarrs.Ask
 		for _, a := range f.asks {
 			if a.Kind == r.URL.Query().Get("kind") {
@@ -268,6 +277,21 @@ func (f *fake) counts() (creates, approves, lists int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return len(f.creates), len(f.approves), f.lists
+}
+
+// hangOn puts a server in front of the fake that never answers the calls hangs
+// picks, and passes the others on.
+func (f *fake) hangOn(hangs func(r *http.Request) bool) string {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !hangs(r) {
+			f.serve(w, r)
+			return
+		}
+		_, _ = io.Copy(io.Discard, r.Body)
+		<-r.Context().Done()
+	}))
+	f.t.Cleanup(srv.Close)
+	return srv.URL
 }
 
 // conn builds a RouterConnection to the fake with the given config.
