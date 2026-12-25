@@ -1,0 +1,97 @@
+{
+  "plugin_id": "lab.holyarrs-requests",
+  "version": "0.1.0",
+  "checksum": "__CHECKSUM__",
+  "silo_api_version": "v1",
+  "metadata": {
+    "configuration_check": true
+  },
+  "presentation": {
+    "display_name": "HolyArrs Requests",
+    "summary": "Requests for movies and shows, ordered from HolyArrs.",
+    "setup_markdown": "Make a member account in HolyArrs that is only for Silo, and an API key for it.\n\n- HolyArrs only lets an account make its own API key, and only while it has the permission **Change settings** (`settings`). Give the account that permission, sign in as that account to make the key, then take the permission away again. The key keeps working.\n- The account needs the permission **Request titles** (`ask`), and **Request 4K** (`ask_four_k`) to offer 4K.\n- It needs **Approve or turn down requests** (`approve`) too if Silo decides about requests.\n- HolyArrs needs a **Library folder** for movies and one for shows before it can approve requests.\n- It must not be the owner, and must not have any permission for requests **approved without waiting** (auto-approve). An admin account has them unless they are taken away. With them HolyArrs approves by itself, also seasons that nobody approved in Silo. Check Connection refuses such an account.\n- Give the account no age limit. HolyArrs refuses what is above it.\n- Do not give the account both copies of a title in HolyArrs. A standard request would then fetch 4K too.\n\nHolyArrs sees this one account as the requester of everything. Without `approve`, its weekly limit counts for everybody together.",
+    "license_spdx": "AGPL-3.0-only"
+  },
+  "supported_platforms": [
+    {
+      "os": "linux",
+      "arch": "amd64"
+    },
+    {
+      "os": "linux",
+      "arch": "arm64"
+    },
+    {
+      "os": "darwin",
+      "arch": "arm64"
+    },
+    {
+      "os": "freebsd",
+      "arch": "amd64"
+    }
+  ],
+  "global_config_schema": [
+    {
+      "key": "holyarrs",
+      "title": "HolyArrs",
+      "description": "The HolyArrs server that requests go to.",
+      "json_schema": "{\"type\":\"object\",\"properties\":{\"url\":{\"type\":\"string\"},\"api_key\":{\"type\":\"string\",\"writeOnly\":true},\"approval\":{\"type\":\"string\",\"enum\":[\"silo\",\"holyarrs\"]},\"offer_4k\":{\"type\":\"boolean\"}},\"additionalProperties\":false}",
+      "check_before_save": true,
+      "destination_fields": [
+        "url"
+      ],
+      "admin_form": {
+        "fields": [
+          {
+            "key": "url",
+            "label": "Address",
+            "control": "ADMIN_FORM_CONTROL_TEXT",
+            "placeholder": "http://holyarrs:6262"
+          },
+          {
+            "key": "api_key",
+            "label": "API key",
+            "control": "ADMIN_FORM_CONTROL_PASSWORD",
+            "description": "The key of a member account that is only for Silo, without auto-approve permissions.",
+            "secret": true
+          },
+          {
+            "key": "approval",
+            "label": "Who approves",
+            "control": "ADMIN_FORM_CONTROL_SELECT",
+            "default_value": "silo",
+            "description": "What needs approval in Silo is always approved there first. This is about HolyArrs' own approval after that.",
+            "options": [
+              {
+                "value": "silo",
+                "label": "Silo decides"
+              },
+              {
+                "value": "holyarrs",
+                "label": "HolyArrs decides as well"
+              }
+            ]
+          },
+          {
+            "key": "offer_4k",
+            "label": "Offer 4K",
+            "control": "ADMIN_FORM_CONTROL_SWITCH",
+            "default_value": false,
+            "description": "Needs 4K to be set up in HolyArrs for movies and shows."
+          }
+        ]
+      }
+    }
+  ],
+  "capabilities": [
+    {
+      "type": "request_system.v1",
+      "id": "requests",
+      "display_name": "HolyArrs",
+      "description": "Takes requests for movies and shows and orders them from HolyArrs.",
+      "request_system": {
+        "revision": 1
+      }
+    }
+  ]
+}
