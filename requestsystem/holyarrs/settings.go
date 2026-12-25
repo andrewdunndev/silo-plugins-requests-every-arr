@@ -53,6 +53,7 @@ func Settings(entries []*pluginv1.ConfigEntry) flow.Settings {
 	out := flow.Settings{OwnApproval: s.ownApproval, Offer4K: s.offer4K}
 	if s.address != "" && s.key != "" {
 		out.Manager = newManager(s.address, s.key)
+		out.Sender = newSender(s.address, s.key)
 	}
 	return out
 }

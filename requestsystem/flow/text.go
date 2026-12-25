@@ -36,6 +36,17 @@ const (
 	textHasIt      = "HolyArrs already has this. It is done once it is in the library."
 	textReady      = "HolyArrs has everything. It is done once it is in the library."
 
+	labelDone    = "I'm done with this"
+	labelUndo    = "I still want this"
+	refusedOther = "Only the person who requested this can do that."
+
+	// These are details, because others can see the label of a request.
+	// The last two are in the past, because somebody can request more later.
+	textPressed  = "Marked done by the person who requested it."
+	textWillTell = "HolyArrs is told once everyone who requested it is done."
+	textUntold   = "Everyone who had requested this was done with it. HolyArrs has not confirmed the message yet."
+	textSent     = "Everyone who had requested this was done with it, and HolyArrs has been told."
+
 	reasonDeclined = "Declined in HolyArrs."
 	reasonAccount  = "HolyArrs did not accept the plugin's account. An administrator has to check the settings."
 	reasonRejected = "HolyArrs could not take this request."

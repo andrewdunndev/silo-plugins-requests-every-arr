@@ -24,6 +24,11 @@ const (
 type data struct {
 	FourK bool  `json:"fourk,omitempty"`
 	Order order `json:"order,omitzero"`
+	// DoneAt is when the requester was done with the title, zero before that.
+	// Covers are the seasons of a whole show that had a file then.
+	DoneAt time.Time `json:"done_at,omitzero"`
+	Covers []int32   `json:"covers,omitempty"`
+	Signal *signal   `json:"signal,omitempty"`
 }
 
 // order is what the plugin did about a record at the manager. Sent is saved
@@ -59,10 +64,13 @@ func wantOf(record *pluginv1.RequestRecord, d data) Want {
 }
 
 // draw writes the private data into a record, and the buttons that go with its
-// phase. A client has its own words for them.
+// phase. A client has its own words for all but the one of a finished request.
 func draw(record *pluginv1.RequestRecord, d data) {
 	record.Data, _ = json.Marshal(d) // nothing in it can fail
 	record.Actions = nil
+	if button := doneButton(d); record.GetPhase() == done && button != nil {
+		record.Actions = append(record.Actions, button)
+	}
 	if !requestsystem.OpenPhase(record.GetPhase()) {
 		return
 	}

@@ -37,8 +37,14 @@ func (s *Server) Act(ctx context.Context, req *pluginv1.RequestActionRequest) (*
 	}
 	record := records[0]
 	d := dataOf(record)
+	if req.GetKind() == kindOther && !samePerson(record, req.GetViewer().GetAccountId(), req.GetViewer().GetProfileId()) {
+		return refused("not_requester", refusedOther), nil // the host also shows it to the household and to approvers
+	}
 	if req.GetPreview() { // no action on a record needs input
 		return formAnswer(&pluginv1.RequestForm{Title: formChange}), nil
+	}
+	if req.GetKind() == kindOther {
+		return s.press(ctx, req, record)
 	}
 	record.DueAt = timestamppb.New(s.now())
 	switch req.GetKind() {
@@ -46,7 +52,7 @@ func (s *Server) Act(ctx context.Context, req *pluginv1.RequestActionRequest) (*
 		// The host grants it with this commit, because of the token.
 		record.Approval = pluginv1.RequestApproval_REQUEST_APPROVAL_GRANTED
 	case pluginv1.RequestActionKind_REQUEST_ACTION_KIND_DECLINE, pluginv1.RequestActionKind_REQUEST_ACTION_KIND_CANCEL:
-		say(record, ended, "", "", "")
+		say(record, ended, "", "", "") // and due, since it may be the last one that others waited for
 		d.Order.Withdraw = !d.Order.Sent.IsZero()
 	case pluginv1.RequestActionKind_REQUEST_ACTION_KIND_RETRY:
 		// An order that may still stand is looked at before anything is sent

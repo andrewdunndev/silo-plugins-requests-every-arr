@@ -69,7 +69,11 @@ func (b *batch) compare(ctx context.Context, record *pluginv1.RequestRecord, fac
 		_, err := b.arrive(ctx, record, d, complete)
 		return err
 	case record.GetPhase() == done && !facts.GetSettling() && !anyOf(facts, want):
+		d.unpress() // a new copy is a new start
 		say(record, removed, "", "", "")
+		b.after(record, 0) // others may have waited for this one only
+	case record.GetPhase() == done && d.outgrown(record, facts):
+		return b.giveBack(ctx, record, d)
 	case record.GetPhase() == removed && someOfEach(facts, want, b.today()) &&
 		!slices.ContainsFunc(record.GetUniqueKeys(), func(key string) bool { return replaced[key] }):
 		record.Phase = done

@@ -14,6 +14,7 @@ type Settings struct {
 	// plugin approves there what was approved in Silo.
 	OwnApproval bool
 	Offer4K     bool
+	Sender      Sender // nil: sending is off, and presses are only kept
 }
 
 // Configure replaces the settings. Calls in progress keep the old ones.

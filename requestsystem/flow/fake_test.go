@@ -301,6 +301,26 @@ func (m *arr) Withdraw(ctx context.Context, id string) error {
 	return nil
 }
 
+// receiver takes signals. An answer it loses is one for a signal that arrived.
+type receiver struct {
+	got    []Signal
+	fail   error  // what it answers instead of taking one
+	lose   bool   // it takes the signal, and its answer gets lost
+	onSend func() // runs once, while a signal is on its way
+}
+
+func (r *receiver) Send(_ context.Context, signal Signal) error {
+	once(&r.onSend)
+	if r.fail != nil {
+		return r.fail
+	}
+	r.got = append(r.got, signal)
+	if r.lose {
+		return fmt.Errorf("Post %q: connection reset", secret)
+	}
+	return nil
+}
+
 // world is one Silo with a manager and a clock.
 type world struct {
 	*silo

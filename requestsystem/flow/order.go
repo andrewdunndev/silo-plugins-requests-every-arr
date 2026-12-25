@@ -209,7 +209,7 @@ func (b *batch) show(ctx context.Context, record *pluginv1.RequestRecord, d data
 	switch found.Step {
 	case Declined:
 		say(record, ended, "", "", reasonDeclined)
-		record.DueAt = nil
+		b.after(record, 0) // others may have waited for this one only
 	case Failed:
 		return b.stop(ctx, record, d, reasonFailed)
 	case Available:
@@ -257,7 +257,7 @@ func (b *batch) withdraw(ctx context.Context, record *pluginv1.RequestRecord, d 
 	manager, o := b.settings.Manager, &d.Order
 	finish := func() error {
 		o.Withdraw = false
-		record.DueAt = nil
+		b.after(record, 0) // others may have waited for this one only
 		return b.save(ctx, record, d)
 	}
 	later := func(wait time.Duration) error {

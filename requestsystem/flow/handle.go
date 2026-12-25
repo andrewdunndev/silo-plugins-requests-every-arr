@@ -94,8 +94,10 @@ func (b *batch) step(ctx context.Context, record *pluginv1.RequestRecord) error 
 	case requestsystem.OpenPhase(record.GetPhase()):
 	case d.Order.Withdraw:
 		return b.withdraw(ctx, record, d)
-	default:
+	case record.GetPhase() == done && (d.DoneAt.IsZero() || d.Signal != nil && d.Signal.State == stateSent):
 		return nil
+	default:
+		return b.recount(ctx, record)
 	}
 	if arrived, err := b.arrive(ctx, record, d, complete); err != nil || arrived {
 		return err
