@@ -1,0 +1,125 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1690" role="img" aria-label="A person requests a title, all of it or some seasons. When everything has arrived, they can say in Silo that they are done with it, and take that back until the signal goes out. Once everyone who requested the title is done, the request plugin tells HolyArrs, and tries again if that does not get through. HolyArrs keeps or clears the title by its own rules. HolyArrs cannot receive this signal yet. The draft pull request has the request, its arrival and what happens when the files go. The button and the signal are only on the full branch." font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif"><style>@media (prefers-color-scheme:dark){.f-ink{fill:#eef1ff}.s-ink{stroke:#eef1ff}.f-bg{fill:#0a0d18}.s-bg{stroke:#0a0d18}.f-mute{fill:#a9b1cf}.s-mute{stroke:#a9b1cf}.f-acc{fill:#8fa6ff}.s-acc{stroke:#8fa6ff}.f-band{fill:#151b33}.s-band{stroke:#151b33}.f-todo{fill:#ff9d66}.s-todo{stroke:#ff9d66}.f-key{fill:#1f4be0}.s-key{stroke:#1f4be0}.f-onkey{fill:#ffffff}.s-onkey{stroke:#ffffff}}</style><defs><marker id="ink" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" class="f-ink" fill="#10142a"/></marker><marker id="todo" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" class="f-todo" fill="#b8400a"/></marker><marker id="acc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" class="f-acc" fill="#1240e0"/></marker></defs><rect width="1000" height="1690" class="f-bg" fill="#ffffff"/>
+<rect x="0" y="124" width="1000" height="376" class="f-band" fill="#eef2ff"/>
+<rect x="0" y="514" width="1000" height="588" class="f-band" fill="#eef2ff"/>
+<rect x="0" y="1116" width="1000" height="214" class="f-band" fill="#eef2ff"/>
+<rect x="0" y="1344" width="1000" height="212" class="f-band" fill="#eef2ff"/>
+<line x1="125" y1="110" x2="125" y2="1556" class="s-mute" stroke="#565d78" stroke-width="1" opacity=".45"/>
+<rect x="11" y="54" width="228" height="58" rx="8" class="f-ink" fill="#10142a"/>
+<text x="125" y="78" font-size="18" font-weight="700" class="f-bg" fill="#ffffff" text-anchor="middle">Person</text>
+<text x="125" y="100" font-size="16" font-weight="400" class="f-bg" fill="#ffffff" text-anchor="middle">who requested it</text>
+<line x1="375" y1="110" x2="375" y2="1556" class="s-mute" stroke="#565d78" stroke-width="1" opacity=".45"/>
+<rect x="261" y="54" width="228" height="58" rx="8" class="f-ink" fill="#10142a"/>
+<text x="375" y="78" font-size="18" font-weight="700" class="f-bg" fill="#ffffff" text-anchor="middle">Silo</text>
+<text x="375" y="100" font-size="16" font-weight="400" class="f-bg" fill="#ffffff" text-anchor="middle">library and screens</text>
+<line x1="625" y1="110" x2="625" y2="1556" class="s-mute" stroke="#565d78" stroke-width="1" opacity=".45"/>
+<rect x="511" y="54" width="228" height="58" rx="8" class="f-ink" fill="#10142a"/>
+<text x="625" y="78" font-size="18" font-weight="700" class="f-bg" fill="#ffffff" text-anchor="middle">Request plugin</text>
+<text x="625" y="100" font-size="16" font-weight="400" class="f-bg" fill="#ffffff" text-anchor="middle">keeps the requests</text>
+<line x1="875" y1="110" x2="875" y2="1556" class="s-mute" stroke="#565d78" stroke-width="1" opacity=".45"/>
+<rect x="761" y="54" width="228" height="58" rx="8" class="f-ink" fill="#10142a"/>
+<text x="875" y="78" font-size="18" font-weight="700" class="f-bg" fill="#ffffff" text-anchor="middle">HolyArrs</text>
+<text x="875" y="100" font-size="16" font-weight="400" class="f-bg" fill="#ffffff" text-anchor="middle">library manager</text>
+<rect x="8" y="130" width="195" height="26" class="f-band" fill="#eef2ff"/>
+<text x="16" y="149" font-size="17" font-weight="700" class="f-acc" fill="#1240e0" text-anchor="start">Request and arrival</text>
+<rect x="207" y="131" width="123" height="26" rx="13" class="f-ink s-ink" fill="#10142a" stroke="#10142a" stroke-width="2"/>
+<text x="268.2" y="150" font-size="16" font-weight="600" class="f-bg" fill="#ffffff" text-anchor="middle">In the draft</text>
+<rect x="8" y="520" width="298" height="26" class="f-band" fill="#eef2ff"/>
+<text x="16" y="539" font-size="17" font-weight="700" class="f-acc" fill="#1240e0" text-anchor="start">Done with it, or not after all</text>
+<rect x="310" y="521" width="158" height="26" rx="13" class="f-bg s-acc" fill="#ffffff" stroke="#1240e0" stroke-width="2"/>
+<text x="388.8" y="540" font-size="16" font-weight="600" class="f-acc" fill="#1240e0" text-anchor="middle">Full branch only</text>
+<rect x="8" y="1122" width="166" height="26" class="f-band" fill="#eef2ff"/>
+<text x="16" y="1141" font-size="17" font-weight="700" class="f-acc" fill="#1240e0" text-anchor="start">HolyArrs decides</text>
+<rect x="178" y="1123" width="158" height="26" rx="13" class="f-bg s-acc" fill="#ffffff" stroke="#1240e0" stroke-width="2"/>
+<text x="257.2" y="1142" font-size="16" font-weight="600" class="f-acc" fill="#1240e0" text-anchor="middle">Full branch only</text>
+<rect x="8" y="1350" width="157" height="26" class="f-band" fill="#eef2ff"/>
+<text x="16" y="1369" font-size="17" font-weight="700" class="f-acc" fill="#1240e0" text-anchor="start">If the files go</text>
+<rect x="169" y="1351" width="123" height="26" rx="13" class="f-ink s-ink" fill="#10142a" stroke="#10142a" stroke-width="2"/>
+<text x="230.6" y="1370" font-size="16" font-weight="600" class="f-bg" fill="#ffffff" text-anchor="middle">In the draft</text>
+<text x="16" y="34" font-size="23" font-weight="700" class="f-ink" fill="#10142a" text-anchor="start">Everyone who requested a title says they are done, then HolyArrs decides</text>
+<line x1="131" y1="200" x2="369" y2="200" class="s-ink" stroke="#10142a" stroke-width="2" marker-end="url(#ink)"/>
+<rect x="177" y="172" width="146" height="23" class="f-band" fill="#eef2ff"/>
+<text x="250.0" y="189" font-size="17" font-weight="500" class="f-ink" fill="#10142a" text-anchor="middle">Requests a title</text>
+<rect x="134" y="207" width="232" height="23" class="f-band" fill="#eef2ff"/>
+<text x="250.0" y="224" font-size="17" font-weight="400" class="f-mute" fill="#565d78" text-anchor="middle">All of it, or some seasons</text>
+<line x1="381" y1="200" x2="619" y2="200" class="s-ink" stroke="#10142a" stroke-width="2" marker-end="url(#ink)"/>
+<rect x="440" y="172" width="120" height="23" class="f-band" fill="#eef2ff"/>
+<text x="500.0" y="189" font-size="17" font-weight="500" class="f-ink" fill="#10142a" text-anchor="middle">Hands it over</text>
+<line x1="631" y1="264" x2="869" y2="264" class="s-ink" stroke="#10142a" stroke-width="2" marker-end="url(#ink)"/>
+<rect x="669" y="236" width="163" height="23" class="f-band" fill="#eef2ff"/>
+<text x="750.0" y="253" font-size="17" font-weight="500" class="f-ink" fill="#10142a" text-anchor="middle">Requests the title</text>
+<rect x="656" y="271" width="189" height="23" class="f-band" fill="#eef2ff"/>
+<text x="750.0" y="288" font-size="17" font-weight="400" class="f-mute" fill="#565d78" text-anchor="middle">Once approved in Silo</text>
+<line x1="869" y1="338" x2="381" y2="338" class="s-ink" stroke="#10142a" stroke-width="2" marker-end="url(#ink)"/>
+<rect x="686" y="310" width="128" height="23" class="f-band" fill="#eef2ff"/>
+<text x="750" y="327" font-size="17" font-weight="500" class="f-ink" fill="#10142a" text-anchor="middle">Adds the files</text>
+<line x1="381" y1="398" x2="619" y2="398" class="s-ink" stroke="#10142a" stroke-width="2" marker-end="url(#ink)"/>
+<rect x="401" y="370" width="197" height="23" class="f-band" fill="#eef2ff"/>
+<text x="500.0" y="387" font-size="17" font-weight="500" class="f-ink" fill="#10142a" text-anchor="middle">Everything has arrived</text>
+<line x1="619" y1="464" x2="131" y2="464" class="s-ink" stroke="#10142a" stroke-width="2" marker-end="url(#ink)"/>
+<rect x="138" y="436" width="223" height="23" class="f-band" fill="#eef2ff"/>
+<text x="250" y="453" font-size="17" font-weight="500" class="f-ink" fill="#10142a" text-anchor="middle">Request shows “Available”</text>
+<line x1="619" y1="594" x2="131" y2="594" class="s-ink" stroke="#10142a" stroke-width="2" marker-end="url(#ink)"/>
+<rect x="164" y="566" width="171" height="23" class="f-band" fill="#eef2ff"/>
+<text x="250" y="583" font-size="17" font-weight="500" class="f-ink" fill="#10142a" text-anchor="middle">And it has a button</text>
+<rect x="11" y="624" width="228" height="43" rx="8" class="f-bg s-ink" fill="#ffffff" stroke="#10142a" stroke-width="2"/>
+<text x="125" y="651" font-size="17" font-weight="500" class="f-ink" fill="#10142a" text-anchor="middle">Watches it, or stops</text>
+<line x1="131" y1="710" x2="619" y2="710" class="s-ink" stroke="#10142a" stroke-width="2" marker-end="url(#ink)"/>
+<rect x="160" y="682" width="180" height="23" class="f-band" fill="#eef2ff"/>
+<text x="250" y="699" font-size="17" font-weight="500" class="f-ink" fill="#10142a" text-anchor="middle">“I’m done with this”</text>
+<rect x="511" y="730" width="228" height="66" rx="8" class="f-bg s-ink" fill="#ffffff" stroke="#10142a" stroke-width="2"/>
+<text x="625" y="757" font-size="17" font-weight="500" class="f-ink" fill="#10142a" text-anchor="middle">Saves it for this person,</text>
+<text x="625" y="780" font-size="17" font-weight="500" class="f-ink" fill="#10142a" text-anchor="middle">waits 10 minutes</text>
+<line x1="131" y1="844" x2="619" y2="844" class="s-ink" stroke="#10142a" stroke-width="2" marker-end="url(#ink)"/>
+<rect x="164" y="816" width="171" height="23" class="f-band" fill="#eef2ff"/>
+<text x="250" y="833" font-size="17" font-weight="500" class="f-ink" fill="#10142a" text-anchor="middle">“I still want this”</text>
+<rect x="100" y="851" width="300" height="23" class="f-band" fill="#eef2ff"/>
+<text x="250" y="868" font-size="17" font-weight="400" class="f-mute" fill="#565d78" text-anchor="middle">Possible until the signal goes out</text>
+<rect x="511" y="894" width="228" height="66" rx="8" class="f-key s-key" fill="#1240e0" stroke="#1240e0" stroke-width="2"/>
+<text x="625" y="921" font-size="17" font-weight="500" class="f-onkey" fill="#ffffff" text-anchor="middle">Is everyone who</text>
+<text x="625" y="944" font-size="17" font-weight="500" class="f-onkey" fill="#ffffff" text-anchor="middle">requested it done?</text>
+<path d="M739 940 H764 V876 H637" fill="none" class="s-ink" stroke="#10142a" stroke-width="2" marker-end="url(#ink)"/>
+<rect x="784" y="885" width="189" height="23" class="f-band" fill="#eef2ff"/>
+<text x="878" y="902" font-size="17" font-weight="500" class="f-ink" fill="#10142a" text-anchor="middle">No: looks again after</text>
+<rect x="797" y="908" width="163" height="23" class="f-band" fill="#eef2ff"/>
+<text x="878" y="925" font-size="17" font-weight="500" class="f-ink" fill="#10142a" text-anchor="middle">the next press, or</text>
+<rect x="831" y="931" width="94" height="23" class="f-band" fill="#eef2ff"/>
+<text x="878" y="948" font-size="17" font-weight="500" class="f-ink" fill="#10142a" text-anchor="middle">in 6 hours</text>
+<line x1="625" y1="960" x2="625" y2="1158" class="s-acc" stroke="#1240e0" stroke-width="3" marker-end="url(#acc)"/>
+<rect x="640" y="971" width="34" height="23" class="f-band" fill="#eef2ff"/>
+<text x="657" y="988" font-size="17" font-weight="700" class="f-acc" fill="#1240e0" text-anchor="middle">Yes</text>
+<rect x="261" y="1008" width="228" height="89" rx="8" class="f-bg s-ink" fill="#ffffff" stroke="#10142a" stroke-width="2"/>
+<text x="375" y="1035" font-size="17" font-weight="500" class="f-ink" fill="#10142a" text-anchor="middle">A new season arrives:</text>
+<text x="375" y="1058" font-size="17" font-weight="500" class="f-ink" fill="#10142a" text-anchor="middle">whoever wanted the whole</text>
+<text x="375" y="1081" font-size="17" font-weight="500" class="f-ink" fill="#10142a" text-anchor="middle">show gets the button back</text>
+<line x1="631" y1="1180" x2="869" y2="1180" class="s-todo" stroke="#b8400a" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#todo)"/>
+<rect x="677" y="1152" width="146" height="23" class="f-band" fill="#eef2ff"/>
+<text x="750.0" y="1169" font-size="17" font-weight="500" class="f-todo" fill="#b8400a" text-anchor="middle">Everyone is done</text>
+<rect x="673" y="1187" width="154" height="23" class="f-band" fill="#eef2ff"/>
+<text x="750.0" y="1204" font-size="17" font-weight="400" class="f-mute" fill="#565d78" text-anchor="middle">Title and seasons</text>
+<rect x="511" y="1222" width="228" height="89" rx="8" class="f-bg s-todo" fill="#ffffff" stroke="#b8400a" stroke-width="2" stroke-dasharray="7 5"/>
+<text x="625" y="1249" font-size="17" font-weight="500" class="f-todo" fill="#b8400a" text-anchor="middle">Did not get through: the</text>
+<text x="625" y="1272" font-size="17" font-weight="500" class="f-todo" fill="#b8400a" text-anchor="middle">same signal again, after</text>
+<text x="625" y="1295" font-size="17" font-weight="500" class="f-todo" fill="#b8400a" text-anchor="middle">2 minutes, later 6 hours</text>
+<rect x="761" y="1222" width="228" height="66" rx="8" class="f-bg s-todo" fill="#ffffff" stroke="#b8400a" stroke-width="2" stroke-dasharray="7 5"/>
+<text x="875" y="1249" font-size="17" font-weight="500" class="f-todo" fill="#b8400a" text-anchor="middle">Keeps it or clears it,</text>
+<text x="875" y="1272" font-size="17" font-weight="500" class="f-todo" fill="#b8400a" text-anchor="middle">by its own rules</text>
+<line x1="869" y1="1410" x2="381" y2="1410" class="s-ink" stroke="#10142a" stroke-width="2" marker-end="url(#ink)"/>
+<rect x="694" y="1382" width="111" height="23" class="f-band" fill="#eef2ff"/>
+<text x="750" y="1399" font-size="17" font-weight="500" class="f-ink" fill="#10142a" text-anchor="middle">The files go</text>
+<line x1="381" y1="1468" x2="619" y2="1468" class="s-ink" stroke="#10142a" stroke-width="2" marker-end="url(#ink)"/>
+<rect x="401" y="1440" width="197" height="23" class="f-band" fill="#eef2ff"/>
+<text x="500.0" y="1457" font-size="17" font-weight="500" class="f-ink" fill="#10142a" text-anchor="middle">Files gone for an hour</text>
+<line x1="619" y1="1530" x2="131" y2="1530" class="s-ink" stroke="#10142a" stroke-width="2" marker-end="url(#ink)"/>
+<rect x="147" y="1502" width="206" height="23" class="f-band" fill="#eef2ff"/>
+<text x="250" y="1519" font-size="17" font-weight="500" class="f-ink" fill="#10142a" text-anchor="middle">Request shows “Removed”</text>
+<rect x="16" y="1574" width="123" height="26" rx="13" class="f-ink s-ink" fill="#10142a" stroke="#10142a" stroke-width="2"/>
+<text x="77.6" y="1593" font-size="16" font-weight="600" class="f-bg" fill="#ffffff" text-anchor="middle">In the draft</text>
+<text x="151.2" y="1593" font-size="17" font-weight="400" class="f-ink" fill="#10142a" text-anchor="start">In the draft pull request</text>
+<rect x="420" y="1574" width="158" height="26" rx="13" class="f-bg s-acc" fill="#ffffff" stroke="#1240e0" stroke-width="2"/>
+<text x="498.8" y="1593" font-size="16" font-weight="600" class="f-acc" fill="#1240e0" text-anchor="middle">Full branch only</text>
+<text x="589.6" y="1593" font-size="17" font-weight="400" class="f-ink" fill="#10142a" text-anchor="start">On the second branch, with both parts</text>
+<line x1="16" y1="1628" x2="66" y2="1628" class="s-ink" stroke="#10142a" stroke-width="2" marker-end="url(#ink)"/>
+<text x="80" y="1634" font-size="17" font-weight="400" class="f-ink" fill="#10142a" text-anchor="start">Built</text>
+<line x1="16" y1="1660" x2="66" y2="1660" class="s-todo" stroke="#b8400a" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#todo)"/>
+<text x="80" y="1666" font-size="17" font-weight="400" class="f-todo" fill="#b8400a" text-anchor="start">Needs a change in HolyArrs. The plugin’s side is built, and off until then.</text>
+</svg>
